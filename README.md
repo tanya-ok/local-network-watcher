@@ -30,7 +30,7 @@ This builds the release binary and installs `~/Applications/Local Network Watche
 
 ## What it observes
 
-- Connection snapshots are refreshed every three seconds from `lsof`; process byte and packet totals come from `nettop` and are not attributed to individual sockets. The optional process inventory is assembled from `ps` and `nettop`; the checkbox can include zero-valued processes visible in that snapshot. This is not guaranteed to equal every row Activity Monitor can show. The connection map remains limited to observed open remote sockets.
+- Connection snapshots are refreshed every three seconds from `lsof`; byte and packet totals come from `nettop`, per process and per socket. Each connection row shows its own bytes in and out, matched to the `lsof` row by process, protocol and ports. The optional process inventory is assembled from `ps` and `nettop`; the checkbox can include zero-valued processes visible in that snapshot. This is not guaranteed to equal every row Activity Monitor can show. The connection map remains limited to observed open remote sockets.
 - **Process traffic** lists 25 entries per page. Processes with a non-zero current rate appear first, followed by the highest observed rate. Search and the “include processes with no network counters” option apply to the full snapshot before paging.
 - The server samples every 15 seconds to build a local baseline. It stores process names, destination groups, ports, and timestamps in `~/Library/Application Support/LocalWatch/history.json` with restrictive file permissions. The Settings view can delete this history.
 - Reverse DNS requests use the Mac's configured resolver (often the router). Settings > Address names turns them off; addresses are then shown as numbers and no reverse DNS queries are sent. The choice is stored in `settings.json` in the data folder; `LOCAL_WATCH_REVERSE_DNS=0` sets the default to off. Selecting an external address for owner details can run `whois` against a public registry. Those lookups leave the Mac; the app does not upload its packet capture or connection history.
@@ -89,6 +89,10 @@ Local Network Watcher is open source under the MIT License. Copyright and licens
 ## Attention markers
 
 The server samples connections every 15 seconds, also while the page is closed, and learns what is normal for 24 hours. After that it marks, with one plain sentence: an app online for the first time, a new destination for an app, an unusual port, night activity (00:00 to 06:00) from an app that is rarely online then, and a sudden traffic burst. "Looks normal" silences a marker for good.
+
+**Analyze with AI** sends the pending markers (metadata only: app, destination group, port, trust tier) to the local Ollama model at `127.0.0.1:11434`, `gemma4:26b` by default (`EXPLAIN_MODEL` overrides it). It first re-resolves stale trust tiers. Markers the model judges normal are silenced and listed under "cleared by the local model", where "Restore marker" brings each one back. Apps with weak trust (adhoc, unsigned, temp-location) always stay flagged. Nothing leaves the Mac.
+
+Diagram sources: `docs/diagrams/architecture.drawio` (architecture and the AI review flow) and `docs/diagrams/socket-to-server.drawio`.
 
 History holds metadata only (app names, destination groups by reverse-DNS domain or network block, ports, times), never packet contents. It lives in `~/Library/Application Support/LocalWatch/history.json` (folder `0700`, file `0600`). Settings has a button to delete it. `LOCAL_WATCH_DATA` and `LOCAL_WATCH_LEARNING_HOURS` override the folder and the learning period.
 

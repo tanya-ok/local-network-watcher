@@ -46,7 +46,7 @@ function renderConnections(rows) {
     return `<article class="connection-row${fresh ? ' first-seen' : ''}" tabindex="0" data-first-seen="${fresh}" data-index="${rows.indexOf(row)}">
       <div class="process-cell"><span class="process-stamp">${esc(stamp(row.process))}</span><div><strong title="${esc(row.process)}">${esc(row.process)}</strong><small>${esc(label)}</small></div></div>
       <div class="route" aria-hidden="true"></div>
-      <div class="remote-cell"><strong title="${esc(row.remote)}">${esc(row.remote)}</strong><small>Local ${esc(row.local)}</small></div>
+      <div class="remote-cell"><strong title="${esc(row.remote)}">${esc(row.remote)}</strong><small>Local ${esc(row.local)}${row.receivedBytes == null ? '' : ` · in ${esc(formatBytes(row.receivedBytes))} · out ${esc(formatBytes(row.sentBytes))}`}</small></div>
       <span class="state">${esc(row.state || 'Open')}</span>
     </article>`;
     }).join('');

@@ -22,6 +22,43 @@ pub struct Connection {
     pub local: String,
     pub remote: String,
     pub state: String,
+    #[serde(rename = "receivedBytes", skip_serializing_if = "Option::is_none")]
+    pub received_bytes: Option<u64>,
+    #[serde(rename = "sentBytes", skip_serializing_if = "Option::is_none")]
+    pub sent_bytes: Option<u64>,
+}
+
+/// Socket key shared by lsof and nettop: pid, protocol, local port, remote port.
+type SocketKey = (u32, String, String, String);
+
+fn port_after(endpoint: &str, separator: char) -> String {
+    endpoint
+        .rsplit_once(separator)
+        .map(|(_, port)| port.to_string())
+        .unwrap_or_default()
+}
+
+fn connection_key(row: &Connection) -> SocketKey {
+    (
+        row.pid,
+        row.protocol.to_ascii_uppercase(),
+        port_after(&row.local, ':'),
+        port_after(&row.remote, ':'),
+    )
+}
+
+/// Parses a nettop socket label such as `tcp6 fe80::1%en0.443<->fe80::2%en0.5000`.
+fn nettop_socket_key(pid: u32, label: &str) -> Option<SocketKey> {
+    let (kind, endpoints) = label.trim().split_once(' ')?;
+    let (local, remote) = endpoints.split_once("<->")?;
+    let separator = if kind.ends_with('6') { '.' } else { ':' };
+    let protocol = kind.trim_end_matches(['4', '6']).to_ascii_uppercase();
+    let local_port = port_after(local, separator);
+    let remote_port = port_after(remote, separator);
+    if remote_port.is_empty() || remote_port == "*" {
+        return None;
+    }
+    Some((pid, protocol, local_port, remote_port))
 }
 
 #[derive(Clone, Serialize)]
@@ -71,6 +108,8 @@ fn flush_socket(socket: &Socket, rows: &mut Vec<Connection>) {
         } else {
             socket.state.clone()
         },
+        received_bytes: None,
+        sent_bytes: None,
     });
 }
 
@@ -157,9 +196,16 @@ fn process_names() -> HashMap<u32, (String, String)> {
         .collect()
 }
 
-fn parse_nettop(text: &str, names: &HashMap<u32, (String, String)>) -> Vec<ProcessTraffic> {
+type SocketBytes = HashMap<SocketKey, (u64, u64)>;
+
+fn parse_nettop(
+    text: &str,
+    names: &HashMap<u32, (String, String)>,
+) -> (Vec<ProcessTraffic>, SocketBytes) {
     let mut header = Vec::new();
     let mut rows = Vec::new();
+    let mut sockets = SocketBytes::new();
+    let mut current_pid = None;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let fields = csv_fields(line);
         if fields.first().is_some_and(|field| field.trim().is_empty()) {
@@ -169,12 +215,6 @@ fn parse_nettop(text: &str, names: &HashMap<u32, (String, String)>) -> Vec<Proce
         if header.is_empty() || fields.is_empty() {
             continue;
         }
-        let Some((raw_name, pid)) = fields[0].trim().rsplit_once('.') else {
-            continue;
-        };
-        let Ok(pid) = pid.parse::<u32>() else {
-            continue;
-        };
         let value = |column: &str| -> u64 {
             header
                 .iter()
@@ -183,6 +223,23 @@ fn parse_nettop(text: &str, names: &HashMap<u32, (String, String)>) -> Vec<Proce
                 .and_then(|field| field.trim().parse().ok())
                 .unwrap_or_default()
         };
+        if fields[0].contains("<->") {
+            if let Some(key) = current_pid.and_then(|pid| nettop_socket_key(pid, &fields[0])) {
+                let entry = sockets.entry(key).or_default();
+                entry.0 += value("bytes_in");
+                entry.1 += value("bytes_out");
+            }
+            continue;
+        }
+        let Some((raw_name, pid)) = fields[0].trim().rsplit_once('.') else {
+            current_pid = None;
+            continue;
+        };
+        let Ok(pid) = pid.parse::<u32>() else {
+            current_pid = None;
+            continue;
+        };
+        current_pid = Some(pid);
         let process = names
             .get(&pid)
             .map(|details| details.0.clone())
@@ -203,7 +260,16 @@ fn parse_nettop(text: &str, names: &HashMap<u32, (String, String)>) -> Vec<Proce
     }
     rows.sort_by_key(|row| std::cmp::Reverse(row.received_bytes + row.sent_bytes));
     rows.dedup_by_key(|row| row.pid);
-    rows
+    (rows, sockets)
+}
+
+fn attach_socket_bytes(connections: &mut [Connection], sockets: &SocketBytes) {
+    for row in connections {
+        if let Some((received, sent)) = sockets.get(&connection_key(row)) {
+            row.received_bytes = Some(*received);
+            row.sent_bytes = Some(*sent);
+        }
+    }
 }
 
 fn all_processes(
@@ -263,13 +329,12 @@ pub struct Snapshot {
 /// One blocking sample: lsof for sockets, nettop for traffic. Call from a blocking thread.
 pub fn snapshot() -> Result<Snapshot, String> {
     let names = process_names();
-    let connections = run("/usr/sbin/lsof", &["-nP", "-i", "-FpcPTn"])
+    let mut connections = run("/usr/sbin/lsof", &["-nP", "-i", "-FpcPTn"])
         .map(|text| parse_lsof(&text))
         .map_err(|error| format!("Could not read open network connections: {error}"))?;
     let (processes, metrics_warning) = match run(
         "/usr/bin/nettop",
         &[
-            "-P",
             "-L",
             "1",
             "-n",
@@ -278,7 +343,11 @@ pub fn snapshot() -> Result<Snapshot, String> {
             "packets_in,bytes_in,packets_out,bytes_out",
         ],
     ) {
-        Ok(text) => (parse_nettop(&text, &names), None),
+        Ok(text) => {
+            let (processes, sockets) = parse_nettop(&text, &names);
+            attach_socket_bytes(&mut connections, &sockets);
+            (processes, None)
+        }
         Err(error) => (Vec::new(), Some(error)),
     };
     let all_processes = all_processes(&names, &processes);
@@ -295,4 +364,50 @@ pub fn snapshot() -> Result<Snapshot, String> {
         all_processes,
         metrics_warning,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NETTOP: &str = ",bytes_in,bytes_out,\napsd.407,98067,153687,\ntcp4 10.0.0.2:59309<->203.0.113.5:5223,98067,153687,\nudp4 *:*<->*:*,,,\nrapportd.600,500,700,\ntcp6 fe80::1%utun5.1025<->fe80::2%utun5.1034,500,700,\n";
+
+    fn lsof_row(pid: u32, protocol: &str, local: &str, remote: &str) -> Connection {
+        Connection {
+            pid,
+            process: "x".into(),
+            protocol: protocol.into(),
+            local: local.into(),
+            remote: remote.into(),
+            state: "ESTABLISHED".into(),
+            received_bytes: None,
+            sent_bytes: None,
+        }
+    }
+
+    #[test]
+    fn per_socket_bytes_match_lsof_rows() {
+        let (processes, sockets) = parse_nettop(NETTOP, &HashMap::new());
+        assert_eq!(processes.len(), 2);
+        let mut rows = vec![
+            lsof_row(407, "TCP", "10.0.0.2:59309", "203.0.113.5:5223"),
+            lsof_row(600, "TCP", "[fe80:19::1]:1025", "[fe80:19::2]:1034"),
+            lsof_row(407, "TCP", "10.0.0.2:1", "203.0.113.5:443"),
+        ];
+        attach_socket_bytes(&mut rows, &sockets);
+        assert_eq!(
+            (rows[0].received_bytes, rows[0].sent_bytes),
+            (Some(98067), Some(153687))
+        );
+        assert_eq!(
+            (rows[1].received_bytes, rows[1].sent_bytes),
+            (Some(500), Some(700))
+        );
+        assert_eq!(rows[2].received_bytes, None);
+    }
+
+    #[test]
+    fn unconnected_sockets_are_skipped() {
+        assert!(nettop_socket_key(1, "udp4 *:*<->*:*").is_none());
+    }
 }
