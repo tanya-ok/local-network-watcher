@@ -334,10 +334,31 @@ function flowDuration(bytesPerSecond) {
   const d = 4 - Math.log10(1 + bytesPerSecond / 1000) * 1.2;
   return Math.max(0.5, Math.min(4, d));
 }
+// Per-connection rates from the change in each socket's byte counters between snapshots.
+const socketSeen = new Map();
+const socketRates = new Map();
+const socketKey = (row) => [row.pid, row.protocol, row.local, row.remote].join('|');
+function updateSocketRates(rows) {
+  const now = performance.now();
+  const live = new Set();
+  for (const row of rows) {
+    if (row.receivedBytes == null) continue;
+    const key = socketKey(row);
+    live.add(key);
+    const prev = socketSeen.get(key);
+    if (prev && now > prev.t) {
+      const dt = (now - prev.t) / 1000;
+      socketRates.set(key, { out: Math.max(0, row.sentBytes - prev.out) / dt, inn: Math.max(0, row.receivedBytes - prev.inn) / dt });
+    }
+    socketSeen.set(key, { t: now, out: row.sentBytes, inn: row.receivedBytes });
+  }
+  for (const key of socketSeen.keys()) if (!live.has(key)) { socketSeen.delete(key); socketRates.delete(key); }
+}
 function routeSvg(row) {
+  const own = socketRates.get(socketKey(row));
   const stats = currentProcessStats.get(row.pid);
-  const out = stats ? stats.sentRate : 0;
-  const inn = stats ? stats.receivedRate : 0;
+  const out = own ? own.out : stats ? stats.sentRate : 0;
+  const inn = own ? own.inn : stats ? stats.receivedRate : 0;
   const color = markers.some((m) => m.app === row.process) ? ROLE.flag : roleColor(row.process);
   const lane = (y, rate, dir) => {
     const dur = flowDuration(rate);
@@ -345,11 +366,12 @@ function routeSvg(row) {
     const delay = dur ? -((performance.now() / 1000) % dur) : 0;
     return `<line x1="4" y1="${y}" x2="156" y2="${y}" class="flow ${dur ? `flow-${dir}` : 'flow-idle'}" stroke="${color}" style="--dur:${dur || 0}s;animation-delay:${delay.toFixed(3)}s"/>`;
   };
-  const title = `${row.process}: sending ${formatRate(out)}, receiving ${formatRate(inn)} (whole app)`;
+  const title = `${row.process}: sending ${formatRate(out)}, receiving ${formatRate(inn)} ${own ? '(this connection)' : '(whole app)'}`;
   return `<svg class="route-svg" viewBox="0 0 160 26" preserveAspectRatio="none" role="img" aria-label="${esc(title)}"><title>${esc(title)}</title>${lane(8, out, 'out')}${lane(18, inn, 'in')}<path d="M152 4 L158 8 L152 12" class="flow-head" stroke="${color}"/><path d="M8 14 L2 18 L8 22" class="flow-head" stroke="${color}"/></svg>`;
 }
 const prevRenderConnections = renderConnections;
 renderConnections = function (rows) {
+  updateSocketRates(rows);
   prevRenderConnections(rows);
   list.querySelectorAll('.connection-row').forEach((el) => {
     const row = rows[Number(el.dataset.index)];
@@ -359,7 +381,7 @@ renderConnections = function (rows) {
 };
 const routeHelp = document.createElement('p');
 routeHelp.className = 'learn-note route-help';
-routeHelp.innerHTML = '<b>Reading the routes.</b> Upper lane: data your Mac <b>sends</b>, flowing right. Lower lane: data it <b>receives</b>, flowing left. Faster flow means more bytes per second. Still, faint lines are open connections with no traffic right now. macOS counts traffic per app, not per connection, so every line of one app moves at that app\'s speed. Colours: grey for Apple system, blue for apps, red for something that needs a look.';
+routeHelp.innerHTML = '<b>Reading the routes.</b> Upper lane: data your Mac <b>sends</b>, flowing right. Lower lane: data it <b>receives</b>, flowing left. Faster flow means more bytes per second. Still, faint lines are open connections with no traffic right now. Each line moves at the speed of its own connection, measured from nettop byte counters between refreshes. A new connection uses its app\'s speed until the second refresh. Colours: grey for Apple system, blue for apps, red for something that needs a look.';
 document.querySelector('#activity .table-head').before(routeHelp);
 
 // Map lines flow too, at the app's speed.
