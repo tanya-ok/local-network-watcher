@@ -1,6 +1,8 @@
 const securityMarkers = document.querySelector('#security-markers');
 const securityProcess = document.querySelector('#security-process');
 const securityDetail = document.querySelector('#security-detail');
+const investigationsList = document.querySelector('#investigations-list');
+let investigationCases = [];
 let inspectedPid = '';
 const securityEsc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -15,7 +17,17 @@ function renderSecurityMarkers() {
     securityMarkers.innerHTML = `${aiToolbar()}<div class="security-quiet"><span>NO CURRENT MARKERS</span><p>${learning ? 'The local baseline is still learning this Mac’s usual network activity.' : 'No attention markers are active. That is not a certificate that every connection is safe.'}</p></div>${routineNote}`;
     return;
   }
-  securityMarkers.innerHTML = aiToolbar() + items.slice(0, 12).map(([m, i]) => `<article class="security-marker" data-index="${i}" data-sev="${securityEsc(sevOf(m))}"><div><span>${securityEsc(KIND_LABEL[m.kind] || m.kind)} · ${securityEsc(SEV_LABEL[sevOf(m)])}</span><small>${securityEsc(new Date(m.at).toLocaleString([], {month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit'}))}</small></div><p>${securityEsc(m.text)}</p>${m.reason ? `<p class="security-reason">${securityEsc(m.reason)}</p>` : ''}${aiNote(m)}<div class="security-marker-actions"><button type="button" data-action="map">Show on Map</button><button type="button" data-action="accept">Looks normal</button></div></article>`).join('') + routineNote;
+  securityMarkers.innerHTML = aiToolbar() + items.slice(0, 12).map(([m, i]) => `<article class="security-marker" data-index="${i}" data-sev="${securityEsc(sevOf(m))}"><div><span>${securityEsc(KIND_LABEL[m.kind] || m.kind)} · ${securityEsc(SEV_LABEL[sevOf(m)])}</span><small>${securityEsc(new Date(m.at).toLocaleString([], {month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit'}))}</small></div><p>${securityEsc(m.text)}</p>${m.reason ? `<p class="security-reason">${securityEsc(m.reason)}</p>` : ''}${aiNote(m)}<div class="security-marker-actions"><button type="button" data-action="map">Show on Map</button><button type="button" data-action="investigate">${investigationCases.some((c)=>c.marker.key===m.key)?'Open case':'Investigate'}</button><button type="button" data-action="accept">Looks normal</button></div></article>`).join('') + routineNote;
+}
+
+async function loadInvestigations() {
+  try { const r=await fetch('/api/investigations',{cache:'no-store'}); const data=await r.json(); if(!r.ok) throw new Error(data.error||'Could not load cases'); investigationCases=data.cases||[]; renderInvestigations(); renderSecurityMarkers(); }
+  catch(e){if(investigationsList) investigationsList.innerHTML=`<p class="error-state">${securityEsc(e.message)}</p>`;}
+}
+function renderInvestigations(){
+ if(!investigationsList)return;
+ if(!investigationCases.length){investigationsList.innerHTML='<p class="attention-quiet">No cases yet. Choose Investigate on an event to save it for follow-up.</p>';return;}
+ investigationsList.innerHTML=investigationCases.map(c=>`<article class="investigation-case"><header><div><span class="investigation-status">${securityEsc(c.status.replace('-',' '))}</span><h4>${securityEsc(c.marker.app)} → ${securityEsc(c.marker.dest||c.marker.ip||'destination unavailable')}</h4><small>Opened ${securityEsc(new Date(c.createdAt).toLocaleString())} · event observed ${securityEsc(new Date(c.marker.at).toLocaleString())}</small></div><label>Status <select data-case-status="${securityEsc(c.id)}"><option value="needs-review" ${c.status==='needs-review'?'selected':''}>Needs review</option><option value="watching" ${c.status==='watching'?'selected':''}>Watching</option><option value="resolved" ${c.status==='resolved'?'selected':''}>Resolved</option></select></label></header><p>${securityEsc(c.marker.text)}</p><div class="investigation-evidence"><b>Original event</b><span>${securityEsc(c.marker.ip||'IP unavailable')}${c.marker.port?` · port ${securityEsc(c.marker.port)}`:''}</span>${c.process?`<b>Process snapshot</b><span>${securityEsc(c.process.executable)} · PID ${securityEsc(c.process.pid)} · parent PID ${securityEsc(c.process.ppid)} · ${securityEsc(c.process.user)} · ${securityEsc(c.process.signature||'signature unavailable')}</span><span>Started ${securityEsc(c.process.started)} · captured ${securityEsc(new Date(c.process.capturedAt).toLocaleString())}</span><span>Parent chain: ${securityEsc((c.process.parents||[]).join(' ← ')||'unavailable')}</span>`:'<span>Process facts unavailable: no matching live socket was present when this case was opened.</span>'}</div><details><summary>Connection chronology (${(c.observations||[]).length} sampled observations)</summary><small>Sampled every 15 seconds; short connections can be missed. This is not a packet trace.</small><ol>${(c.observations||[]).map(o=>`<li><time>${securityEsc(new Date(o.at).toLocaleString())}</time> · ${securityEsc(o.process)} PID ${securityEsc(o.pid)} · ${securityEsc(o.protocol)} ${securityEsc(o.local)} → ${securityEsc(o.remote)} · ${securityEsc(o.state)}</li>`).join('')}</ol></details><div class="investigation-notes">${(c.notes||[]).map(n=>`<p><small>${securityEsc(new Date(n.at).toLocaleString())}</small><br>${securityEsc(n.text)}</p>`).join('')}<form data-case-note="${securityEsc(c.id)}"><textarea name="note" maxlength="2000" placeholder="Add a local note…" required></textarea><button type="submit">Save note</button><button type="button" data-export-case="${securityEsc(c.id)}">Export JSON</button></form></div></article>`).join('');
 }
 
 function renderSecurityProcesses() {
@@ -65,6 +77,12 @@ securityMarkers.addEventListener('click', async (event) => {
   const marker = markers[Number(card.dataset.index)];
   if (!marker) return;
   const action = event.target.dataset.action;
+  if(action==='investigate'){
+    const existing=investigationCases.find((c)=>c.marker.key===marker.key);
+    if(existing){document.querySelector(`[data-case-status="${CSS.escape(existing.id)}"]`)?.scrollIntoView({behavior:'smooth',block:'center'});return;}
+    const response=await fetch('/api/investigations',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({markerKey:marker.key})});
+    const result=await response.json(); if(!response.ok){window.alert(result.error||'Could not create case.');return;} investigationCases=result.cases||[]; renderInvestigations();renderSecurityMarkers(); document.querySelector('#investigations-heading').scrollIntoView({behavior:'smooth'});return;
+  }
   if (action === 'accept') {
     await fetch('/api/markers/accept', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:marker.key})});
     await loadMarkers();
@@ -80,6 +98,10 @@ securityMarkers.addEventListener('click', async (event) => {
     }, 0);
   }
 });
+investigationsList?.addEventListener('change',async(e)=>{const s=e.target.closest('[data-case-status]');if(!s)return;await updateCase({id:s.dataset.caseStatus,status:s.value});});
+investigationsList?.addEventListener('submit',async(e)=>{const f=e.target.closest('[data-case-note]');if(!f)return;e.preventDefault();const note=new FormData(f).get('note');await updateCase({id:f.dataset.caseNote,note});});
+investigationsList?.addEventListener('click',(e)=>{const b=e.target.closest('[data-export-case]');if(!b)return;const c=investigationCases.find(x=>x.id===b.dataset.exportCase);if(!c)return;if(!window.confirm('Export this case as a local JSON file? It can include IP addresses, local socket endpoints, process paths, timestamps and your notes. Review the file before sharing it. Nothing will be sent automatically.'))return;const data=JSON.stringify(c,null,2);const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`local-watch-${c.id}.json`;a.click();URL.revokeObjectURL(url);});
+async function updateCase(body){try{const r=await fetch('/api/investigations/update',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not update case');investigationCases=d.cases||[];renderInvestigations();renderSecurityMarkers();}catch(e){window.alert(e.message);loadInvestigations();}}
 async function processAction(act, pid) {
   const facts = await fetch(`/api/process?pid=${pid}`, {cache:'no-store'}).then((r)=>r.json());
   if (!facts || facts.error) throw new Error('That process is no longer running.');
@@ -122,8 +144,9 @@ securityDetail.addEventListener('click', async (event) => {
     button.insertAdjacentHTML('afterend',`<p class="error-state">${securityEsc(error.message)}</p>`);
   }
 });
-document.querySelector('.nav-item[href="#security"]').addEventListener('click', () => { renderSecurityProcesses(); renderSecurityMarkers(); });
+document.querySelector('.nav-item[href="#security"]').addEventListener('click', () => { renderSecurityProcesses(); renderSecurityMarkers(); loadInvestigations(); });
 window.addEventListener('markers-updated', renderSecurityMarkers);
 setInterval(renderSecurityProcesses, 3000);
 renderSecurityProcesses();
 renderSecurityMarkers();
+loadInvestigations();

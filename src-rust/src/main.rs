@@ -11,6 +11,7 @@ mod egress;
 mod facts;
 mod geoip;
 mod history;
+mod investigations;
 mod known;
 mod peer;
 mod settings;
@@ -33,6 +34,7 @@ use tokio::sync::Mutex;
 struct AppState {
     port: u16,
     history: Arc<Mutex<history::History>>,
+    investigations: Arc<Mutex<investigations::Store>>,
     caches: Arc<facts::Caches>,
     capture: capture::Capture,
     explaining: Arc<AtomicBool>,
@@ -150,6 +152,150 @@ async fn markers(State(s): State<AppState>) -> Reply {
             "learningUntil": h.learning_until(), "apps": h.app_count(), "file": h.file(), "markers": h.current_markers(), "aiCleared": h.ai_cleared(),
         }),
     )
+}
+
+async fn investigations_list(State(s): State<AppState>) -> Reply {
+    let cases = s.investigations.lock().await;
+    reply(StatusCode::OK, json!({"cases":cases.list()}))
+}
+
+async fn investigation_create(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Reply {
+    if !same_origin(&headers, s.port) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Only this page can create a local case.",
+        );
+    }
+    let map = match json_body(&body, 2048) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let Some(key) = map
+        .get("markerKey")
+        .and_then(Value::as_str)
+        .filter(|k| k.len() <= 500)
+    else {
+        return error(StatusCode::BAD_REQUEST, "Marker key is required.");
+    };
+    let marker = {
+        let h = s.history.lock().await;
+        h.current_markers().into_iter().find(|m| m.key == key)
+    };
+    let Some(marker) = marker else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "Marker is no longer available in local history.",
+        );
+    };
+    let now = history::now_ms();
+    let rows = collect().await.map(|s| s.connections).unwrap_or_default();
+    let matching: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            r.process == marker.app && marker.ip.as_ref().is_some_and(|ip| r.remote.contains(ip))
+        })
+        .collect();
+    let evidence_pid = matching.first().map(|r| r.pid);
+    let observations = matching
+        .iter()
+        .map(|r| investigations::Observation {
+            at: now,
+            process: r.process.clone(),
+            pid: r.pid,
+            protocol: r.protocol.clone(),
+            local: r.local.clone(),
+            remote: r.remote.clone(),
+            state: r.state.clone(),
+            received_bytes: r.received_bytes,
+            sent_bytes: r.sent_bytes,
+        })
+        .collect();
+    let process = if let Some(pid) = evidence_pid {
+        facts::process_facts(pid)
+            .await
+            .map(|f| investigations::ProcessEvidence {
+                captured_at: now,
+                pid: f.pid,
+                ppid: f.ppid,
+                user: f.user,
+                executable: f
+                    .command
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("Unavailable")
+                    .to_string(),
+                signature: f.signature,
+                started: f.started,
+                parents: f
+                    .parents
+                    .into_iter()
+                    .map(|p| {
+                        format!(
+                            "{} ({})",
+                            p.command.split_whitespace().next().unwrap_or("process"),
+                            p.pid
+                        )
+                    })
+                    .collect(),
+            })
+    } else {
+        None
+    };
+    let mut cases = s.investigations.lock().await;
+    let id = match cases.create(marker, process, observations, now) {
+        Ok(id) => id,
+        Err(()) => {
+            return error(
+                StatusCode::CONFLICT,
+                "The local case limit has been reached.",
+            );
+        }
+    };
+    if let Err(e) = cases.save() {
+        eprintln!("Could not save local investigation: {e}");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not save the local case.",
+        );
+    }
+    reply(StatusCode::OK, json!({"id":id,"cases":cases.list()}))
+}
+
+async fn investigation_update(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Reply {
+    if !same_origin(&headers, s.port) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Only this page can update a local case.",
+        );
+    }
+    let map = match json_body(&body, 4096) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let Some(id) = map
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|v| v.len() <= 100)
+    else {
+        return error(StatusCode::BAD_REQUEST, "Case id is required.");
+    };
+    let status = map.get("status").and_then(Value::as_str);
+    let note = map.get("note").and_then(Value::as_str);
+    if status.is_none() && note.is_none() {
+        return error(StatusCode::BAD_REQUEST, "A status or note is required.");
+    }
+    let mut cases = s.investigations.lock().await;
+    if !cases.update(id, status, note, history::now_ms()) {
+        return error(StatusCode::BAD_REQUEST, "Invalid case update.");
+    }
+    if let Err(e) = cases.save() {
+        eprintln!("Could not save local investigation: {e}");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not save the local case.",
+        );
+    }
+    reply(StatusCode::OK, json!({"cases":cases.list()}))
 }
 
 async fn accept_marker(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Reply {
@@ -1097,6 +1243,12 @@ async fn sampler(state: AppState) {
         if let Err(e) = h.save() {
             eprintln!("Could not save history: {e}");
         }
+        let mut cases = state.investigations.lock().await;
+        if cases.observe(&snapshot.connections, history::now_ms())
+            && let Err(e) = cases.save()
+        {
+            eprintln!("Could not save investigation observations: {e}");
+        }
     }
 }
 
@@ -1132,6 +1284,7 @@ async fn main() {
     let state = AppState {
         port,
         history: Arc::new(Mutex::new(history::History::load())),
+        investigations: Arc::new(Mutex::new(investigations::Store::load())),
         caches: Arc::new(facts::Caches::default()),
         capture: capture::Capture::new(),
         explaining: Arc::new(AtomicBool::new(false)),
@@ -1155,6 +1308,11 @@ async fn main() {
         .route("/api/home-estimate", get(home_estimate))
         .route("/api/atlas", get(atlas))
         .route("/api/markers", get(markers))
+        .route(
+            "/api/investigations",
+            get(investigations_list).post(investigation_create),
+        )
+        .route("/api/investigations/update", post(investigation_update))
         .route("/api/markers/accept", post(accept_marker))
         .route("/api/markers/analyze", post(analyze_markers))
         .route("/api/markers/restore", post(restore_marker))

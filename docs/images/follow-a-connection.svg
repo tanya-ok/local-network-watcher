@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" role="img" aria-labelledby="t d"><title id="t">Follow a connection</title><desc id="d">Six stops from an app on this Mac to a remote server. Illustrative view with synthetic data.</desc>
+<rect width="1200" height="560" rx="16" fill="#171d1f"/><style>.s{font-family:Georgia,serif}.n{font-family:-apple-system,Helvetica,Arial,sans-serif}</style>
+<text class="s" x="60" y="70" font-size="20" fill="#cf8562">Local Network Watcher</text>
+<text class="s" x="60" y="142" font-size="68" fill="#e8e6dc">Follow a connection</text>
+<text class="s" x="60" y="190" font-size="24" font-style="italic" fill="#a3aaa6">Choose one and see how far it goes.</text>
+<rect x="40" y="235" width="1120" height="265" rx="12" fill="#22282a" stroke="#3a4345"/>
+<path d="M163 335C205.0 369 235.0 369 277 335" fill="none" stroke="#65726d" stroke-width="3" stroke-dasharray="9 6"/>
+<path d="M353 335C395.0 301 425.0 301 467 335" fill="none" stroke="#65726d" stroke-width="3" stroke-dasharray="9 6"/>
+<path d="M543 335C585.0 369 615.0 369 657 335" fill="none" stroke="#65726d" stroke-width="3" stroke-dasharray="9 6"/>
+<path d="M733 335C775.0 301 805.0 301 847 335" fill="none" stroke="#65726d" stroke-width="3" stroke-dasharray="9 6"/>
+<path d="M923 335C965.0 369 995.0 369 1037 335" fill="none" stroke="#65726d" stroke-width="3" stroke-dasharray="9 6"/>
+<path transform="translate(220 358)" d="M28 0 14-3 7-13 3-13 6-2-13-2-21-8-24-8-19 0-24 8-21 8-13 2 6 2 3 13 7 13 14 3Z" fill="#cf8562"/>
+<circle cx="125" cy="335" r="32" fill="#2c4637" stroke="#9dbf9e" stroke-width="2"/>
+<text class="s" x="125" y="343" font-size="24" text-anchor="middle" fill="#9dbf9e">1</text>
+<text class="s" x="125" y="403" font-size="16" text-anchor="middle" fill="#a3aaa6">Departure gate</text><text class="n" x="125" y="428" font-size="20" font-weight="600" text-anchor="middle" fill="#e8e6dc">App</text><text class="n" x="125" y="451" font-size="15" text-anchor="middle" fill="#a3aaa6">Example App</text><text class="n" x="125" y="477" font-size="14" text-anchor="middle" fill="#9dbf9e">Observed</text>
+<circle cx="315" cy="335" r="32" fill="#22282a" stroke="#9dbf9e" stroke-width="2"/>
+<text class="s" x="315" y="343" font-size="24" text-anchor="middle" fill="#9dbf9e">2</text>
+<text class="s" x="315" y="403" font-size="16" text-anchor="middle" fill="#a3aaa6">Boarding point</text><text class="n" x="315" y="428" font-size="20" font-weight="600" text-anchor="middle" fill="#e8e6dc">Socket</text><text class="n" x="315" y="451" font-size="15" text-anchor="middle" fill="#a3aaa6">PID 4242</text><text class="n" x="315" y="477" font-size="14" text-anchor="middle" fill="#9dbf9e">Observed</text>
+<circle cx="505" cy="335" r="32" fill="#22282a" stroke="#9dbf9e" stroke-width="2"/>
+<text class="s" x="505" y="343" font-size="24" text-anchor="middle" fill="#9dbf9e">3</text>
+<text class="s" x="505" y="403" font-size="16" text-anchor="middle" fill="#a3aaa6">Runway control</text><text class="n" x="505" y="428" font-size="20" font-weight="600" text-anchor="middle" fill="#e8e6dc">TCP/IP</text><text class="n" x="505" y="451" font-size="15" text-anchor="middle" fill="#a3aaa6">TCP</text><text class="n" x="505" y="477" font-size="14" text-anchor="middle" fill="#9dbf9e">Observed</text>
+<circle cx="695" cy="335" r="32" fill="#22282a" stroke="#8fb0cc" stroke-width="2"/>
+<text class="s" x="695" y="343" font-size="24" text-anchor="middle" fill="#8fb0cc">4</text>
+<text class="s" x="695" y="403" font-size="16" text-anchor="middle" fill="#a3aaa6">Terminal link</text><text class="n" x="695" y="428" font-size="20" font-weight="600" text-anchor="middle" fill="#e8e6dc">Interface</text><text class="n" x="695" y="451" font-size="15" text-anchor="middle" fill="#a3aaa6">en0</text><text class="n" x="695" y="477" font-size="14" text-anchor="middle" fill="#8fb0cc">Route lookup</text>
+<circle cx="885" cy="335" r="32" fill="#22282a" stroke="#8fb0cc" stroke-width="2"/>
+<text class="s" x="885" y="343" font-size="24" text-anchor="middle" fill="#8fb0cc">5</text>
+<text class="s" x="885" y="403" font-size="16" text-anchor="middle" fill="#a3aaa6">Control tower</text><text class="n" x="885" y="428" font-size="20" font-weight="600" text-anchor="middle" fill="#e8e6dc">Gateway</text><text class="n" x="885" y="451" font-size="15" text-anchor="middle" fill="#a3aaa6">192.0.2.1</text><text class="n" x="885" y="477" font-size="14" text-anchor="middle" fill="#8fb0cc">Route lookup</text>
+<circle cx="1075" cy="335" r="32" fill="#22282a" stroke="#9dbf9e" stroke-width="2"/>
+<text class="s" x="1075" y="343" font-size="24" text-anchor="middle" fill="#9dbf9e">6</text>
+<text class="s" x="1075" y="403" font-size="16" text-anchor="middle" fill="#a3aaa6">Arrival gate</text><text class="n" x="1075" y="428" font-size="20" font-weight="600" text-anchor="middle" fill="#e8e6dc">Server</text><text class="n" x="1075" y="451" font-size="15" text-anchor="middle" fill="#a3aaa6">203.0.113.10:443</text><text class="n" x="1075" y="477" font-size="14" text-anchor="middle" fill="#9dbf9e">Observed</text>
+<text class="s" x="60" y="535" font-size="18" font-style="italic" fill="#a3aaa6">Routers beyond the first hop are not visible here.</text></svg>
