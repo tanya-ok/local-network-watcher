@@ -1244,10 +1244,10 @@ async fn sampler(state: AppState) {
             eprintln!("Could not save history: {e}");
         }
         let mut cases = state.investigations.lock().await;
-        if cases.observe(&snapshot.connections, history::now_ms()) {
-            if let Err(e) = cases.save() {
-                eprintln!("Could not save investigation observations: {e}");
-            }
+        if cases.observe(&snapshot.connections, history::now_ms())
+            && let Err(e) = cases.save()
+        {
+            eprintln!("Could not save investigation observations: {e}");
         }
     }
 }
