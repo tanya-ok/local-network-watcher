@@ -6,7 +6,7 @@
 
 *Illustrative view of Flight Map with synthetic data.*
 
-I built Local Network Watcher because I wanted to follow one connection from the app that opened it to the point where my Mac's view ends. Like following the white rabbit, it starts with a question: where does this connection go, and what can my Mac actually show me?
+I built Local Network Watcher because I wanted to follow one connection from the app that opened it to the point where my Mac's view ends. It starts with a question: where does this connection go, and what can my Mac actually show me?
 
 Choose an open connection and follow its process, socket and route. The app marks what macOS observed and where the evidence stops. It is one Rust binary for macOS and serves its page on `127.0.0.1` only.
 
@@ -37,10 +37,10 @@ Set `PORT` to use another local port.
 | --- | --- | --- |
 | Process (app) | Departure gate | The process name and PID |
 | Socket | Boarding point | The local and remote addresses and ports |
-| TCP/IP stack | Flight rules | How protocols such as TCP or UDP carry data over IP |
+| TCP/IP stack | Runway control | How protocols such as TCP or UDP carry data over IP |
 | Interface | Terminal link | The network interface macOS selected |
 | Gateway | Control tower | The next hop, usually your router |
-| Remote endpoint | Arrival gate | The remote address and port |
+| Remote endpoint (server) | Arrival gate | The remote address and port |
 
 Each stop shows where its data comes from:
 
@@ -48,7 +48,7 @@ Each stop shows where its data comes from:
 * **Route lookup**: macOS selected this route. It is not a packet trace.
 * **Not in snapshot**: the data was not available.
 
-This is a guide to the connection's parts, not a packet-by-packet route trace. macOS can show the next hop, usually your router, but not every router between here and the remote endpoint. We do not draw what we cannot see.
+This is a guide to the connection's parts, not a packet-by-packet route trace. macOS can show the next hop, usually your router, but not every router between here and the remote endpoint. We do not draw the routers we cannot see.
 
 The animated plane helps you read the path. It is not a moving packet.
 
@@ -78,7 +78,7 @@ You can do the following with a marker:
 
 1. Inspect the process behind it.
 2. Open an investigation case and add notes.
-3. If you choose AI review, the app sends marker metadata to Ollama running on this Mac. It does not use a cloud model for this review.
+3. If you choose AI review, the app sends marker metadata to Ollama running on this Mac. The default model, `gemma4:26b`, runs locally.
 4. Choose **Looks normal** to silence the marker.
 
 > A marker is a reason to look. It is not proof of malicious behavior.
@@ -107,7 +107,18 @@ The app does not upload your connection history, cases or packet captures. These
 
 Local data is stored in `~/Library/Application Support/LocalWatch/` by default. You can delete learned history in **Settings**.
 
-Deleting learned history does not delete investigation cases. There is no in-app delete control for cases yet. To remove them, quit Local Network Watcher, then move `investigations.json` from `~/Library/Application Support/LocalWatch/` to the Trash. If you set `LOCAL_WATCH_DATA`, use that data folder instead. Review an exported case before sharing it: it can contain addresses, process paths and notes.
+Deleting learned history does not delete investigation cases. There is no in-app delete control for cases yet. To remove them, follow these steps:
+
+1. Stop the server. Closing the window is not enough. If you started it with `cargo run`, press Ctrl+C. If you use the Dock app, run:
+
+   ```sh
+   pkill -f "Local Network Watcher.app/Contents/Resources/local-network-watcher"
+   ```
+
+2. Move `investigations.json` from `~/Library/Application Support/LocalWatch/` to the Trash. If you set `LOCAL_WATCH_DATA`, use that folder instead.
+3. Start the app again.
+
+Review an exported case before sharing it: it can contain addresses, process paths and notes.
 
 ## Install as a Dock App
 
