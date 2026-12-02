@@ -2,13 +2,13 @@
 
 **Follow a connection.**
 
-![Follow a connection: six stops from an app on this Mac to a remote server](docs/images/follow-a-connection.svg)
+![Follow a connection: six stops from an app on this Mac to a remote endpoint](docs/images/follow-a-connection.svg)
 
 *Illustrative view of Flight Map with synthetic data.*
 
-Your Mac has many open connections right now. Choose one and see how far it goes.
+I built Local Network Watcher because I wanted to follow one connection from the app that opened it to the point where my Mac's view ends. Like following the white rabbit, it starts with a question: where does this connection go, and what can my Mac actually show me?
 
-Local Network Watcher shows which app opened the connection, which socket it uses, and which route macOS selected. It is one Rust binary for macOS. It serves its page on `127.0.0.1` only.
+Choose an open connection and follow its process, socket and route. The app marks what macOS observed and where the evidence stops. It is one Rust binary for macOS and serves its page on `127.0.0.1` only.
 
 [Website](https://tanya-ok.github.io/local-network-watcher/) · [Security policy](SECURITY.md)
 
@@ -16,7 +16,7 @@ Local Network Watcher shows which app opened the connection, which socket it use
 
 You need macOS and Rust 1.85 or newer.
 
-To follow your first connection, follow these steps:
+Start here:
 
 1. Run:
 
@@ -33,14 +33,14 @@ Set `PORT` to use another local port.
 
 ## The Path
 
-| Stop | Airport name | What you see |
+| Network step | Airport analogy | What you see |
 | --- | --- | --- |
-| App | Departure gate | The process that opened the connection |
-| Socket | Boarding point | The process ID and socket endpoints |
-| TCP/IP | Runway control | The transport protocol |
+| Process (app) | Departure gate | The process name and PID |
+| Socket | Boarding point | The local and remote addresses and ports |
+| TCP/IP stack | Flight rules | How protocols such as TCP or UDP carry data over IP |
 | Interface | Terminal link | The network interface macOS selected |
 | Gateway | Control tower | The next hop, usually your router |
-| Server | Arrival gate | The remote address and port |
+| Remote endpoint | Arrival gate | The remote address and port |
 
 Each stop shows where its data comes from:
 
@@ -48,7 +48,7 @@ Each stop shows where its data comes from:
 * **Route lookup**: macOS selected this route. It is not a packet trace.
 * **Not in snapshot**: the data was not available.
 
-> The path has an end. Your Mac knows the next hop, but not the routers after it. We do not draw what we can not see.
+This is a guide to the connection's parts, not a packet-by-packet route trace. macOS can show the next hop, usually your router, but not every router between here and the remote endpoint. We do not draw what we cannot see.
 
 The animated plane helps you read the path. It is not a moving packet.
 
@@ -62,7 +62,7 @@ The animated plane helps you read the path. It is not a moving packet.
 | See what launchd starts | **Persistence** |
 | See destinations on a world map | **Star Atlas** |
 | Look at decoded packet fields | **Capture** |
-| Send selected programs through a local proxy | **Egress** |
+| Use the local proxy with programs configured to send traffic through it | **Egress** |
 
 Capture uses TShark from an installed Wireshark app. It is **off by default** and starts only after you confirm it. It does not decrypt TLS and does not request packet payload. See the [Capture documentation](docs/capture.md).
 
@@ -72,13 +72,13 @@ Star Atlas needs a local database file to place destinations on the map. See [ho
 
 ## When Something Looks Unusual
 
-The server learns what is normal on your Mac for 24 hours. After that it marks new apps, new destinations, unusual ports, night activity and traffic bursts.
+By default, the server learns what is usual on your Mac for 24 hours. After that it can mark new apps, new destinations, unusual ports, night activity and traffic bursts.
 
 You can do the following with a marker:
 
 1. Inspect the process behind it.
 2. Open an investigation case and add notes.
-3. Ask a local AI model to review the pending markers. We use Ollama on this Mac and do not call a cloud model.
+3. If you choose AI review, the app sends marker metadata to Ollama running on this Mac. It does not use a cloud model for this review.
 4. Choose **Looks normal** to silence the marker.
 
 > A marker is a reason to look. It is not proof of malicious behavior.
@@ -87,7 +87,7 @@ You can also stop, pause, resume or restart some of your own processes. Each act
 
 > Stopping a process may close unsaved work.
 
-## Features and Limitations That You Should Know About
+## What the App Can and Cannot See
 
 1. Snapshots refresh every 3 seconds. The background sampler runs every 15 seconds, so brief connections can be missed.
 2. macOS may hide details of protected processes. Normal monitoring does not request administrator access.
@@ -97,7 +97,7 @@ You can also stop, pause, resume or restart some of your own processes. Each act
 
 ## What Leaves Your Mac
 
-The app does not upload your connection history, cases or packet captures. These features can send something outside:
+The app does not upload your connection history, cases or packet captures. These features make network requests or send traffic outside this Mac:
 
 | Feature | What is sent | How to avoid it |
 | --- | --- | --- |
@@ -105,9 +105,9 @@ The app does not upload your connection history, cases or packet captures. These
 | Owner lookup | An address, to a public registry with `whois` | Do not select an external address for owner details |
 | Egress | Traffic of the programs that use the proxy | Keep it turned off |
 
-Local data is stored in `~/Library/Application Support/LocalWatch/`. You can delete the learned history in **Settings**.
+Local data is stored in `~/Library/Application Support/LocalWatch/` by default. You can delete learned history in **Settings**.
 
-> Deleting the history does not delete investigation cases. Review an exported case before you share it: it can contain addresses, process paths and notes.
+Deleting learned history does not delete investigation cases. There is no in-app delete control for cases yet. To remove them, quit Local Network Watcher, then move `investigations.json` from `~/Library/Application Support/LocalWatch/` to the Trash. If you set `LOCAL_WATCH_DATA`, use that data folder instead. Review an exported case before sharing it: it can contain addresses, process paths and notes.
 
 ## Install as a Dock App
 
