@@ -96,6 +96,8 @@ Diagram sources: `docs/diagrams/architecture.drawio` (architecture and the AI re
 
 History holds metadata only (app names, destination groups by reverse-DNS domain or network block, ports, times), never packet contents. It lives in `~/Library/Application Support/LocalWatch/history.json` (folder `0700`, file `0600`). Settings has a button to delete it. `LOCAL_WATCH_DATA` and `LOCAL_WATCH_LEARNING_HOURS` override the folder and the learning period.
 
+Security markers can be opened as local investigation cases. Cases are stored separately in `investigations.json` with folder permissions `0700` and file permissions `0600`; deleting learned history does not remove them. A case keeps the original marker, a minimal process snapshot when the matching socket is still open, notes, and later socket observations while its status is **Watching**. The background sampler runs every 15 seconds, so brief connections can be missed. These observations contain socket metadata only, not packet contents, URLs or TLS decryption. Export is a user initiated JSON download; review it before sharing because it can contain IP addresses, local endpoints, process paths and notes. No case data is sent to external services.
+
 ## Process trust card
 
 The Security view inspector shows a trust card for the selected process, served by `GET /api/process/trust?pid=<pid>&app=<name>`:
