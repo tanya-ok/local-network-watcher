@@ -2,6 +2,7 @@
 name = "local-network-watcher"
 version = "0.2.0"
 edition = "2024"
+rust-version = "1.85"
 license = "MIT"
 description = "A local-first macOS network observatory"
 publish = false
