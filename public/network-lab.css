@@ -577,10 +577,52 @@
   font-size: 13px;
 }
 
-.lab-foot-note {
+.lab-foot-row {
   margin-top: 14px;
+  display: grid;
+  gap: 8px;
+}
+
+.lab-foot-note {
+  margin: 0;
   font: italic 12px/1.55 Georgia, "Times New Roman", serif;
   color: var(--muted);
+}
+
+.lab-foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+
+.lab-foot-actions .lesson-action {
+  margin-top: 2px;
+}
+
+/* Integrated Flight Path ribbon inside Connection Lab */
+.lab-flight-wrap {
+  margin-top: 14px;
+}
+
+.lab-flight-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.lab-route-note {
+  font: italic 11px/1.4 Georgia, "Times New Roman", serif;
+  color: var(--muted);
+}
+
+.motion-off .flight-route-dash {
+  animation: none;
+}
+
+.motion-off .flight-plane {
+  display: none;
 }
 
 @media (max-width: 900px) {

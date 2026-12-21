@@ -41,6 +41,18 @@
     41641: 'Tailscale / WireGuard',
   };
 
+  const FLIGHT_STOPS = [
+    { id: 'app', short: 'App', role: 'Departure', icon: '▣', status: 'observed', layer: 0 },
+    { id: 'socket', short: 'Socket', role: 'OS handle', icon: '◉', status: 'observed', layer: 0 },
+    { id: 'stack', short: 'TCP / IP', role: 'Transport', icon: '⇄', status: 'observed', layer: 2 },
+    { id: 'interface', short: 'Interface', role: 'Link frame', icon: '⌁', status: 'route', layer: 4 },
+    { id: 'gateway', short: 'Gateway', role: 'First hop', icon: '⌖', status: 'route', layer: 5 },
+    { id: 'server', short: 'Server', role: 'Destination', icon: '▤', status: 'observed', layer: 3 },
+  ];
+
+  // Maps the active 7-layer step to the matching stop on the Flight Path ribbon.
+  const LAYER_TO_STOP = [0, 1, 2, 5, 3, 4, 0];
+
   const LAYERS = [
     { id: 0, label: '1. Syscalls', scope: 'User space → Kernel' },
     { id: 1, label: '2. DNS', scope: 'Hostname → IP' },
@@ -104,8 +116,14 @@
     sampleText: 'GET / HTTP/2',
     route: null,
     routeForIp: '',
+    flightSignature: '',
     timer: null,
   };
+
+  function syncSelectedKeyGlobals() {
+    window.selectedLabKey = state.selectedKey;
+    window.selectedFlightKey = state.selectedKey;
+  }
 
   function labEsc(v) {
     return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -153,12 +171,17 @@
     if (EXAMPLE_FLOWS[state.selectedKey]) return EXAMPLE_FLOWS[state.selectedKey];
     const rows = (typeof activeRows !== 'undefined' ? activeRows : []).filter((r) => r.remote && r.pid);
     const match = rows.find((r) => flowKeyOf(r) === state.selectedKey);
-    if (match) return match;
+    if (match) {
+      syncSelectedKeyGlobals();
+      return match;
+    }
     if (rows.length) {
       state.selectedKey = flowKeyOf(rows[0]);
+      syncSelectedKeyGlobals();
       return rows[0];
     }
     state.selectedKey = '__example_https__';
+    syncSelectedKeyGlobals();
     return EXAMPLE_FLOWS.__example_https__;
   }
 
@@ -183,9 +206,9 @@
   function buildShell() {
     view.innerHTML = `
       <div class="lab-header">
-        <span class="eyebrow">Interactive byte-level walkthrough</span>
-        <h2 id="how-it-works-heading">Network Lab</h2>
-        <p>Pick any live socket on this Mac and walk through every layer — from the app’s system call down to header bytes, TLS encryption, and NAT.</p>
+        <span class="eyebrow">Live flight path · byte-level walkthrough</span>
+        <h2 id="how-it-works-heading">Connection Lab</h2>
+        <p>Pick any live socket on this Mac to see its end-to-end flight path and walk through every layer — from the app’s system call down to header bytes, TLS encryption, and NAT.</p>
       </div>
       <div class="lab-toolbar">
         <div class="lab-picker">
@@ -201,6 +224,13 @@
         </div>
       </div>
       <div id="lab-strip" class="lab-strip"></div>
+      <div class="lab-flight-wrap">
+        <div id="lab-flight-graphic" class="flight-graphic" role="group" aria-label="Live connection flight path"></div>
+        <div class="lab-flight-meta">
+          <div class="flight-legend"><span><i class="legend-observed"></i>Observed on this Mac</span><span><i class="legend-route"></i>Route lookup</span><span><i class="legend-hidden"></i>Beyond local visibility</span></div>
+          <span id="lab-route-note" class="lab-route-note">Click any stop along the path to jump to that layer.</span>
+        </div>
+      </div>
       <div id="lab-tabs" class="lab-tabs" role="tablist" aria-label="Networking layers"></div>
       <div class="lab-stage">
         <section class="lab-visual-card" aria-live="polite">
@@ -217,13 +247,30 @@
           <div id="lab-explain-takeaway" class="lab-takeaway"></div>
         </aside>
       </div>
-      <p class="lab-foot-note">Honesty boundary: process names, PIDs, endpoints, states, and first-hop routes come directly from macOS on this device. Header bytes and TLS ciphertext examples are protocol illustrations — this monitor never decrypts your traffic.</p>
+      <div class="lab-foot-row">
+        <p class="lab-foot-note">Honesty boundary: process names, PIDs, endpoints, states, and first-hop routes come directly from macOS on this device. Header bytes and TLS ciphertext examples are protocol illustrations — this monitor never decrypts your traffic.</p>
+        <div class="lab-foot-actions"><a class="lesson-action" href="#capture">Inspect packet headers with TShark <span aria-hidden="true">↗</span></a><a class="lesson-action" href="#map">Open network map <span aria-hidden="true">↗</span></a></div>
+      </div>
     `;
 
     view.querySelector('#lab-connection').addEventListener('change', (e) => {
       state.selectedKey = e.target.value;
       state.routeForIp = '';
+      state.flightSignature = '';
+      syncSelectedKeyGlobals();
       renderAll();
+    });
+    view.querySelector('#lab-flight-graphic').addEventListener('click', (e) => {
+      const btn = e.target.closest('.flight-node');
+      if (!btn) return;
+      stopPlay();
+      const idx = Number(btn.dataset.stop);
+      const stop = FLIGHT_STOPS[idx];
+      if (stop) {
+        state.layer = stop.layer;
+        renderTabs();
+        renderStage();
+      }
     });
     view.querySelector('#lab-prev').addEventListener('click', () => {
       stopPlay();
@@ -332,6 +379,46 @@
     const ipVer = remote.ipv6 ? 'IPv6' : 'IPv4';
     const ipHeaderLen = remote.ipv6 ? '40 B' : '20 B';
     const transHeaderLen = isTcp ? '20 B' : '8 B';
+
+    // Integrated 6-stop Flight Path ribbon (reuses one socket + one /api/route lookup)
+    const flightGraphic = view.querySelector('#lab-flight-graphic');
+    const activeStop = LAYER_TO_STOP[state.layer] ?? 0;
+    const flightSig = [flowKeyOf(row), row.process, row.state, state.route?.interface, state.route?.gateway, row.example ? '1' : '0'].join('|');
+    if (flightGraphic && flightSig !== state.flightSignature) {
+      const routeD = 'M64 106 C190 60 210 144 315 106 S420 68 520 106 625 144 725 106 835 68 930 106 1034 140 1118 98';
+      const subLabels = [
+        row.process || 'Process',
+        `PID ${row.pid}`,
+        `${proto} · ${row.state || 'Open'}`,
+        state.route?.interface || 'Pending route',
+        state.route?.gateway || 'First hop',
+        hostName || row.remote || 'Endpoint',
+      ];
+      flightGraphic.innerHTML = `<div class="flight-canvas-scroll"><svg class="flight-canvas" viewBox="0 0 1180 205" role="img" aria-label="Flight path from ${labEsc(row.process)} through this Mac to ${labEsc(row.remote)}"><path class="flight-route-base" d="${routeD}"/><path class="flight-route-dash" d="${routeD}"/><path id="lab-flight-path" d="${routeD}" fill="none" stroke="transparent"/><g class="flight-plane"><path d="M28 0 14-3 7-13 3-13 6-2-13-2-21-8-24-8-19 0-24 8-21 8-13 2 6 2 3 13 7 13 14 3Z"/><animateMotion class="flight-motion" dur="9s" repeatCount="indefinite" rotate="auto"><mpath href="#lab-flight-path"/></animateMotion></g></svg><div class="flight-node-row">${FLIGHT_STOPS.map((s, i) => {
+        const badgeText = row.example
+          ? 'Example'
+          : s.status === 'observed'
+            ? 'Observed'
+            : (i === 3 ? state.route?.interface : state.route?.gateway)
+              ? 'Route lookup'
+              : 'Not in snapshot';
+        return `<button class="flight-node ${s.status}" type="button" data-stop="${i}" aria-pressed="${i === activeStop}"><span class="flight-node-icon" aria-hidden="true">${s.icon}</span><span class="flight-node-airport">${labEsc(s.role)}</span><strong>${labEsc(s.short)}</strong><small title="${labEsc(subLabels[i])}">${labEsc(subLabels[i])}</small><em>${labEsc(badgeText)}</em></button>`;
+      }).join('')}</div></div>`;
+      state.flightSignature = flightSig;
+    }
+    flightGraphic?.querySelectorAll('.flight-node').forEach((node) => {
+      const selected = Number(node.dataset.stop) === activeStop;
+      node.classList.toggle('selected', selected);
+      node.setAttribute('aria-pressed', String(selected));
+    });
+    const routeNote = view.querySelector('#lab-route-note');
+    if (routeNote) {
+      routeNote.textContent = row.example
+        ? 'Illustrative route — click any stop to jump to its layer.'
+        : state.route
+          ? `Route via ${state.route.interface || 'unknown interface'}${state.route.gateway ? ` → ${state.route.gateway}` : ''} · click any stop to jump to its layer.`
+          : 'Click any stop to inspect that layer. Dotted path is explanatory.';
+    }
 
     // Top 4-chip live summary
     view.querySelector('#lab-strip').innerHTML = `
@@ -620,22 +707,26 @@
     fetchRouteFor(remote.host, Boolean(row.example));
   }
 
-  // Deep-link hook from Activity inspector or Flight Map
+  // Deep-link hook from Activity inspector or Map
   document.addEventListener('click', (e) => {
     const link = e.target.closest('[data-lab-key]');
     if (!link) return;
     state.selectedKey = link.dataset.labKey || '';
     state.routeForIp = '';
+    state.flightSignature = '';
+    syncSelectedKeyGlobals();
     setTimeout(renderAll, 0);
   });
 
-  document.querySelector('.nav-item[href="#how-it-works"]')?.addEventListener('click', () => {
-    setTimeout(renderAll, 0);
-  });
-
-  window.addEventListener('hashchange', () => {
-    if (location.hash === '#how-it-works') setTimeout(renderAll, 0);
+  window.addEventListener('lw:view-changed', (e) => {
+    if (e.detail?.view === '#how-it-works') renderAll();
     else stopPlay();
+  });
+
+  window.addEventListener('lw:snapshot', () => {
+    if (!view.classList.contains('active-view')) return;
+    populateSelect();
+    renderStage();
   });
 
   window.addEventListener('keydown', (e) => {
@@ -656,7 +747,4 @@
 
   buildShell();
   renderAll();
-  setInterval(() => {
-    if (view.classList.contains('active-view')) populateSelect();
-  }, 4000);
 })();
