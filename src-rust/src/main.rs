@@ -27,8 +27,10 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
+
+const SNAPSHOT_CACHE_TTL: Duration = Duration::from_millis(1500);
 
 #[derive(Clone)]
 struct AppState {
@@ -36,6 +38,7 @@ struct AppState {
     history: Arc<Mutex<history::History>>,
     investigations: Arc<Mutex<investigations::Store>>,
     caches: Arc<facts::Caches>,
+    snapshot_cache: Arc<Mutex<Option<(Instant, collector::Snapshot)>>>,
     capture: capture::Capture,
     explaining: Arc<AtomicBool>,
     /// The egress proxy runs in the system daemon; this app only forwards to its socket.
@@ -119,8 +122,26 @@ async fn collect() -> Result<collector::Snapshot, String> {
         .map_err(|_| "collector stopped".to_string())?
 }
 
-async fn connections() -> Reply {
-    match collect().await {
+/// Coalesces concurrent callers and reuses recent macOS lsof/nettop snapshots for 1.5 seconds.
+async fn collect_cached(state: &AppState, fresh: bool) -> Result<collector::Snapshot, String> {
+    let mut slot = state.snapshot_cache.lock().await;
+    if !fresh
+        && let Some((at, snap)) = slot.as_ref()
+        && at.elapsed() < SNAPSHOT_CACHE_TTL
+    {
+        return Ok(snap.clone());
+    }
+    let snap = collect().await?;
+    *slot = Some((Instant::now(), snap.clone()));
+    Ok(snap)
+}
+
+async fn connections(
+    State(s): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Reply {
+    let fresh = query.get("fresh").is_some_and(|v| v == "1" || v == "true");
+    match collect_cached(&s, fresh).await {
         Ok(snapshot) => reply(
             StatusCode::OK,
             serde_json::to_value(snapshot).unwrap_or_default(),
@@ -188,7 +209,10 @@ async fn investigation_create(State(s): State<AppState>, headers: HeaderMap, bod
         );
     };
     let now = history::now_ms();
-    let rows = collect().await.map(|s| s.connections).unwrap_or_default();
+    let rows = collect_cached(&s, false)
+        .await
+        .map(|s| s.connections)
+        .unwrap_or_default();
     let matching: Vec<_> = rows
         .iter()
         .filter(|r| {
@@ -946,7 +970,7 @@ fn domain_of(name: &str) -> String {
 
 /// Current destinations with offline coordinates for the Star Atlas.
 async fn atlas(State(s): State<AppState>) -> Reply {
-    let snapshot = match collect().await {
+    let snapshot = match collect_cached(&s, false).await {
         Ok(snap) => snap,
         Err(message) => {
             return reply(
@@ -1061,9 +1085,14 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../public/console.js"),
     ),
     (
-        "flight-map.js",
+        "network-lab.js",
         "text/javascript; charset=utf-8",
-        include_bytes!("../../public/flight-map.js"),
+        include_bytes!("../../public/network-lab.js"),
+    ),
+    (
+        "network-lab.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../../public/network-lab.css"),
     ),
     (
         "security.js",
@@ -1215,7 +1244,7 @@ async fn sampler(state: AppState) {
     let mut paths = HashMap::new();
     loop {
         tick.tick().await;
-        let Ok(snapshot) = collect().await else {
+        let Ok(snapshot) = collect_cached(&state, false).await else {
             continue;
         };
         let mut ips: Vec<String> = snapshot
@@ -1286,6 +1315,7 @@ async fn main() {
         history: Arc::new(Mutex::new(history::History::load())),
         investigations: Arc::new(Mutex::new(investigations::Store::load())),
         caches: Arc::new(facts::Caches::default()),
+        snapshot_cache: Arc::new(Mutex::new(None)),
         capture: capture::Capture::new(),
         explaining: Arc::new(AtomicBool::new(false)),
         egress_remote: daemon::available(),

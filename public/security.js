@@ -144,9 +144,21 @@ securityDetail.addEventListener('click', async (event) => {
     button.insertAdjacentHTML('afterend',`<p class="error-state">${securityEsc(error.message)}</p>`);
   }
 });
-document.querySelector('.nav-item[href="#security"]').addEventListener('click', () => { renderSecurityProcesses(); renderSecurityMarkers(); loadInvestigations(); });
-window.addEventListener('markers-updated', renderSecurityMarkers);
-setInterval(renderSecurityProcesses, 3000);
-renderSecurityProcesses();
-renderSecurityMarkers();
-loadInvestigations();
+window.addEventListener('lw:view-changed', (e) => {
+  if (e.detail?.view === '#security') {
+    renderSecurityProcesses();
+    renderSecurityMarkers();
+    loadInvestigations();
+  }
+});
+window.addEventListener('lw:snapshot', () => {
+  if (document.querySelector('#security')?.classList.contains('active-view')) renderSecurityProcesses();
+});
+window.addEventListener('markers-updated', () => {
+  if (document.querySelector('#security')?.classList.contains('active-view')) renderSecurityMarkers();
+});
+if (document.querySelector('#security')?.classList.contains('active-view')) {
+  renderSecurityProcesses();
+  renderSecurityMarkers();
+  loadInvestigations();
+}

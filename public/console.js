@@ -66,7 +66,8 @@ async function consoleRun(raw) {
     }
     if (verb === 'ask') {
       if (!arg) throw new Error('Usage: ask <network question>');
-      const chosen = typeof selectedFlightKey !== 'undefined' ? (activeRows || []).find((row) => [row.pid,row.protocol,row.local,row.remote].join('|') === selectedFlightKey) : null;
+      const activeKey = window.selectedLabKey || (typeof selectedFlightKey !== 'undefined' ? selectedFlightKey : '');
+      const chosen = activeKey ? (activeRows || []).find((row) => [row.pid,row.protocol,row.local,row.remote].join('|') === activeKey) : null;
       const context = chosen ? { process:chosen.process, pid:chosen.pid, protocol:chosen.protocol, local:chosen.local, remote:chosen.remote, state:chosen.state } : {};
       const response = await fetch('/api/ask',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({question:arg,context})});
       const data = await response.json();

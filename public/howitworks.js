@@ -1,5 +1,5 @@
-// Visual explanations: colored map, socket path, packet envelopes, TCP handshake.
-// No motion: every diagram is static and stepped by clicks.
+// Visual explanations: colored map, packet envelopes, TCP handshake, process bars, events, capture visuals.
+// Registered cleanly via LW.on(...) hooks instead of chained monkey-patching.
 
 const PALETTE = ['#4f7a8c', '#7a6a9e', '#5f8a5a', '#b0704f', '#8a5d7a', '#3f8a86', '#9a7d3a', '#6b7fb0', '#a0607a', '#5a7f6e'];
 function colorFor(name) {
@@ -15,14 +15,19 @@ function roleOf(name) {
 }
 function roleColor(name) { return ROLE[roleOf(name)]; }
 
-// 1. Colors on the map
-const prevRenderMap = renderMap;
-renderMap = function () {
-  prevRenderMap();
+// 1. Colors and live traffic flow speed on the Map (single clean hook)
+LW.on('afterRenderMap', () => {
+  const rateByApp = new Map();
+  for (const s of currentProcessStats.values()) {
+    rateByApp.set(s.process, (rateByApp.get(s.process) || 0) + s.sentRate + s.receivedRate);
+  }
   mapSvg.querySelectorAll('.map-line').forEach((p) => {
     const app = p.dataset.key.split('|')[0];
     p.style.stroke = p.classList.contains('flag') ? ROLE.flag : roleColor(app);
     p.style.strokeDasharray = roleOf(app) === 'system' ? '4 3' : '';
+    const dur = flowDuration(rateByApp.get(app) || 0);
+    p.classList.toggle('map-flow', dur > 0);
+    p.style.setProperty('--dur', `${dur}s`);
   });
   mapSvg.querySelectorAll('.map-node[data-app]').forEach((g) => {
     const flagged = g.classList.contains('flag');
@@ -36,13 +41,19 @@ renderMap = function () {
   });
   mapSvg.querySelectorAll('.map-node[data-ip]').forEach((g) => {
     const circle = g.querySelector('circle');
-    if (g.classList.contains('flag')) { circle.style.stroke = ROLE.flag; circle.style.fill = '#f6e1de'; const label = g.querySelector('text'); if (!label.textContent.startsWith('! ')) label.textContent = `! ${label.textContent}`; return; }
+    if (g.classList.contains('flag')) {
+      circle.style.stroke = ROLE.flag;
+      circle.style.fill = 'var(--soft-amber)';
+      const label = g.querySelector('text');
+      if (!label.textContent.startsWith('! ')) label.textContent = `! ${label.textContent}`;
+      return;
+    }
     circle.style.stroke = isPrivate(g.dataset.ip) ? 'var(--blue)' : 'var(--ink)';
     circle.style.fill = 'var(--sheet)';
   });
-};
+});
 
-// Shared helpers for clickable diagrams
+// Shared helpers for clickable packet diagrams
 function diagram(container, { title, svg, parts, intro }) {
   const box = document.createElement('div');
   box.className = 'hiw';
@@ -80,64 +91,8 @@ function diagram(container, { title, svg, parts, intro }) {
     if (part && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); show(Number(part.dataset.part)); }
   });
 }
-function wrapText(text, max) {
-  const words = String(text).split(/\s+/);
-  const lines = [''];
-  for (const w of words) {
-    if ((lines.at(-1) + ' ' + w).trim().length > max) lines.push(w);
-    else lines[lines.length - 1] = (lines.at(-1) + ' ' + w).trim();
-  }
-  return lines.slice(0, 3);
-}
 
-// 2. Socket path: from the app to the server, hop by hop
-function socketPath(row, ipLabel) {
-  const c = roleColor(row.process);
-  const bytesExample = `<div class="byte-story" aria-label="Illustrative text to encrypted bytes example"><span class="byte-story-label">A tiny example · not captured from this connection</span><div class="byte-story-flow"><span class="byte-chip">Hi</span><b>→</b><code>48 69</code><b>→</b><code class="cipher-chip">${'A7 3C 91 D2'}</code></div><small>Text → UTF-8 bytes → illustrative ciphertext. Real TLS output is longer and changes every time.</small></div>`;
-  const parts = [
-    { tag: 'Dispatch desk', name: row.process, value: `PID ${row.pid}`, color: c, text: 'The app is our sender at the dispatch desk. It asks macOS for a communication endpoint, then hands data to the system; it does not operate the Wi-Fi hardware itself.', engineer: 'A process calls socket() to obtain a file descriptor, then connect() for a remote peer. The descriptor is a handle to a kernel object, not the network address itself.' },
-    { tag: 'OS gate', name: 'Socket · a managed doorway', value: row.local, color: '#5f8a5a', text: 'Airport gates are only an analogy: the socket is a communication endpoint managed by macOS. Its file-descriptor handle is how the app uses that endpoint.', engineer: `A TCP connection is distinguished by its protocol and the local and remote IP:port pairs. The local port is often ephemeral. Current observed endpoint: ${row.local}.` },
-    { tag: 'Cargo marks', name: 'Data becomes bytes', value: '“Hi” → 48 69', color: '#9a7d3a', text: 'The message is like cargo with a machine-readable label. UTF-8 represents H and i as the bytes 48 and 69 in hexadecimal.', engineer: 'Encoding is application-level. This is a teaching example only; this monitor does not see the selected connection’s application text.', example: bytesExample },
-    { tag: 'Sealed cargo', name: 'TLS can seal the message', value: 'Readable → scrambled', color: '#7a6a9e', text: 'When an app uses TLS, both ends agree how to protect the message. It is like sealing cargo for the intended recipient; route information can still be visible.', engineer: 'TLS handshake establishes traffic keys; TLS records protect application data. Encryption is not inferred from port 443 alone. This animation is illustrative, not evidence that this selected flow used TLS.', example: bytesExample },
-    { tag: 'Route slip', name: `${row.protocol} / IP`, value: row.state, color: '#4f7a8c', text: 'Delivery labels help move cargo toward its destination. Routers use the IP destination to choose the next hop; they do not need to read the message.', engineer: row.protocol === 'TCP' ? 'TCP carries byte-stream data in numbered segments, acknowledges delivery and may retransmit. IP routes packets. Actual segmentation depends on path MTU and timing.' : 'This observed flow is UDP. UDP preserves message boundaries but does not provide TCP-style ordering or retransmission; apps may use QUIC above it.' },
-    { tag: 'Transit hubs', name: 'Wi-Fi · router · next hops', value: 'One hop at a time', color: '#3f8a86', text: 'Your Wi-Fi router is the first transit hub. Other routers pass the packet from one network to the next; each link is a short leg of the journey.', engineer: 'The link frame is replaced per link. IP source/destination usually persist end-to-end, subject to NAT and routing. TTL/Hop Limit decreases at each router.' },
-    { tag: 'Arrivals', name: 'Remote server', value: row.remote, color: '#b0704f', text: `The destination server receives the data. If TLS is in use, the server with matching keys can decrypt it and pass it to its app. ${ipLabel}`, engineer: `Observed remote endpoint: ${row.remote}. A socket snapshot shows endpoints and state; it does not prove what payload was exchanged or whether TLS was negotiated.` },
-  ];
-  const W = 1120, y = 120, step = W / parts.length;
-  const icons = [
-    `<rect x="-24" y="-17" width="48" height="34" rx="3" fill="none" stroke="${c}" stroke-width="2.5"/><path d="M-30 22h60l-5 5h-50z" fill="${c}"/><circle cx="15" cy="-8" r="2.5" fill="${c}"/><path d="M-16 -7h20M-16 0h28M-16 7h12" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
-    `<path d="M-24 24v-25a24 24 0 0 1 48 0v25" fill="none" stroke="${c}" stroke-width="3"/><path d="M-13 24V3a13 13 0 0 1 26 0v21" fill="${c}" fill-opacity=".13" stroke="${c}" stroke-width="2"/><circle cx="7" cy="5" r="2" fill="${c}"/>`,
-    `<path d="M0-22 25-10 0 2-25-10zM-25-10v22L0 25V2M25-10v22L0 25" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/><path d="M-10-10v8m7-12v8m7-4v8m7-12v8" stroke="${c}" stroke-width="2"/>`,
-    `<rect x="-22" y="-4" width="44" height="30" rx="5" fill="${c}" fill-opacity=".14" stroke="${c}" stroke-width="2.5"/><path d="M-12-4v-8a12 12 0 0 1 24 0v8" fill="none" stroke="${c}" stroke-width="3"/><circle cx="0" cy="9" r="3" fill="${c}"/><path d="M0 12v5" stroke="${c}" stroke-width="2.5"/>`,
-    `<path d="M-20-24h28l12 12v36h-40z" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/><path d="M8-24v13h12M-12-4h20M-12 3h14M-12 10h6" stroke="${c}" stroke-width="2" stroke-linecap="round"/><path d="M-10 19h18" stroke="${c}" stroke-width="2" stroke-dasharray="2 3"/>`,
-    `<path d="M-23 8h46v17h-46z" fill="${c}" fill-opacity=".13" stroke="${c}" stroke-width="2.5"/><path d="M-14 8V1m28 7V1M-18-4a18 18 0 0 1 36 0M-11-4a11 11 0 0 1 22 0M-4-4a4 4 0 0 1 8 0" fill="none" stroke="${c}" stroke-width="2.5" stroke-linecap="round"/><circle cx="13" cy="17" r="2" fill="${c}"/>`,
-    `<rect x="-20" y="-25" width="40" height="50" rx="4" fill="none" stroke="${c}" stroke-width="2.5"/><path d="M-12-14h24v8h-24zM-12 0h24v8h-24zM-12 14h24v6h-24z" fill="${c}" fill-opacity=".12" stroke="${c}" stroke-width="1.7"/><circle cx="8" cy="-10" r="1.7" fill="${c}"/><circle cx="8" cy="4" r="1.7" fill="${c}"/><circle cx="8" cy="17" r="1.7" fill="${c}"/>`,
-  ];
-  const nodes = parts.map((p, i) => {
-    const x = step * i + step / 2;
-    const title = wrapText(p.name, 18).slice(0, 2).map((l, k) => `<text x="${x}" y="${y + 73 + k * 14}" text-anchor="middle" class="hiw-label">${esc(l)}</text>`).join('');
-    const shortValue = String(p.value).length > 20 ? `${String(p.value).slice(0, 17)}…` : p.value;
-    const value = wrapText(shortValue, 20).slice(0, 2).map((l, k) => `<text x="${x}" y="${y + 106 + k * 11}" text-anchor="middle" class="hiw-value">${esc(l)}</text>`).join('');
-    return `<g data-part="${i}" tabindex="0" role="button" aria-label="Step ${i + 1}: ${esc(p.tag)} — ${esc(p.name)}" class="hiw-node journey-node"><circle class="journey-halo" cx="${x}" cy="${y}" r="43" fill="${p.color}" fill-opacity=".09" stroke="${p.color}" stroke-opacity=".32" stroke-width="1.4"/><g class="journey-icon" transform="translate(${x} ${y})">${icons[i]}</g><text x="${x}" y="${y + 58}" text-anchor="middle" class="journey-caption" fill="${p.color}">${esc(p.tag)}</text>${title}${value}</g>`;
-  }).join('');
-  const links = parts.slice(1).map((p, i) => {
-    const x1 = step * i + step / 2 + 44, x2 = step * (i + 1) + step / 2 - 44;
-    return `<path class="journey-link" d="M${x1} ${y} H${x2}" marker-end="url(#journey-arrow)"/>`;
-  }).join('');
-  const svg = `<svg viewBox="0 0 ${W} 280" role="img" aria-label="Illustrated airport journey for one example network message, from the app on this Mac through network hubs to a remote server"><defs><marker id="journey-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker></defs><rect x="1" y="1" width="${W - 2}" height="278" rx="18" fill="#f1f3ed" stroke="var(--line)"/><path d="M20 245 H1100" fill="none" stroke="#dce5dc" stroke-width="1"/><text x="28" y="25" class="journey-lane">DEPARTURE · THIS MAC</text><text x="560" y="25" text-anchor="middle" class="journey-lane">ONE MESSAGE · STORY VIEW</text><text x="1092" y="25" text-anchor="end" class="journey-lane">ARRIVAL · REMOTE</text><path id="courier-route" class="courier-route" d="M80 48 C320 25 800 25 1040 48"/>${links}<g class="courier-plane"><path d="M0 -5 L15 0 L0 5 L3 1 L-5 1 L-7 4 L-9 4 L-8 0 L-9 -4 L-7 -4 L-5 -1 L3 -1 Z"><animateMotion class="journey-plane-motion" dur="7s" repeatCount="indefinite" rotate="auto"><mpath href="#courier-route"/></animateMotion></path></g>${nodes}<text x="28" y="268" class="journey-foot">The plane is a guide to one illustrative message, not a packet counter. Real packet boundaries can differ.</text></svg>`;
-  return { title: 'The flight path of a connection', svg, parts, intro: 'A tiny courier plane guides one example message from the app to a server. Airport language is a memory aid; select a card to see the real network term and open Engineer view for details.' };
-}
-
-const prevSelectOnMap = selectOnMap;
-selectOnMap = function (sel) {
-  prevSelectOnMap(sel);
-  if (!sel.app || !sel.ip) return;
-  const row = activeRows.find((r) => r.process === sel.app && hostOf(r.remote) === sel.ip);
-  if (!row) return;
-  diagram(mapDetail, socketPath(row, `Its name here: ${destLabel(sel.ip)}.`));
-};
-
-// 3. Packet envelopes and the TCP handshake
+// 2. Packet envelopes and the TCP handshake (Capture view)
 const LAYER_COLORS = { link: '#4f7a8c', ip: '#7a6a9e', transport: '#5f8a5a', app: '#b0704f', data: '#9a7d3a' };
 function packetEnvelope(p) {
   const transport = p.tcpSrc ? 'TCP segment' : p.udpSrc ? 'UDP datagram' : '';
@@ -182,15 +137,13 @@ function handshake(p) {
   return { title: 'Where this packet sits in a TCP conversation', svg, parts, intro: 'A TCP connection opens with a three-way handshake, carries data, then closes. The highlighted arrow is this packet.' };
 }
 
-const prevShowPacket = showPacket;
-showPacket = function (i) {
-  prevShowPacket(i);
+LW.on('afterShowPacket', (i) => {
   const p = capPackets[i];
   if (!p) return;
   cap.detail.querySelector('.layers')?.remove();
   diagram(cap.detail, packetEnvelope(p));
   if (p.tcpSrc) diagram(cap.detail, handshake(p));
-};
+});
 
 // 4. Process traffic: what each process is, as bars with plain explanations
 const KNOWN = [
@@ -231,22 +184,18 @@ processCard.innerHTML = '<div class="inspector-empty">Select a process to see wh
 processView.after(processCard);
 let processRows = [];
 
-const prevRenderProcesses = renderProcesses;
-renderProcesses = function (processes, sampledAt) {
-  prevRenderProcesses(processes, sampledAt);
+LW.on('afterRenderProcesses', () => {
   processRows = [...currentProcessStats.values()].sort((a, b) => (b.receivedBytes + b.sentBytes) - (a.receivedBytes + a.sentBytes)).slice(0, 14);
   const max = Math.max(1, ...processRows.map((r) => r.receivedBytes + r.sentBytes));
-  const kinds = new Map();
   const flagged = new Set(markers.map((m) => m.app));
   processView.innerHTML = `<div class="proc-legend"><span><i style="background:${ROLE.system}"></i>Apple system</span><span><i style="background:${ROLE.app}"></i>Apps and helpers</span><span><i style="background:${ROLE.flag}"></i>! Needs a look</span><span><i class="solid"></i>received</span><span><i class="light"></i>sent</span></div>${processRows.map((r, i) => {
     const d = describeProcess(r.process);
-    kinds.set(d.kind, (kinds.get(d.kind) || 0) + 1);
     const inW = (r.receivedBytes / max) * 100;
     const outW = (r.sentBytes / max) * 100;
     const col = flagged.has(r.process) ? ROLE.flag : KIND_COLORS[d.kind];
     return `<button type="button" class="proc-row" data-i="${i}"><span class="proc-name"><i style="background:${col}"></i>${flagged.has(r.process) ? '! ' : ''}${esc(r.process)}<small>${esc(d.kind)}</small></span><span class="proc-bar" title="received ${formatBytes(r.receivedBytes)}, sent ${formatBytes(r.sentBytes)}"><span style="width:${inW.toFixed(1)}%;background:${col}"></span><span style="width:${outW.toFixed(1)}%;background:${col};opacity:.45"></span></span><span class="proc-num">${formatBytes(r.receivedBytes + r.sentBytes)}${r.receivedRate + r.sentRate > 0 ? `<small>${formatRate(r.receivedRate + r.sentRate)}</small>` : ''}</span></button>`;
   }).join('')}`;
-};
+});
 processView.addEventListener('click', (e) => {
   const btn = e.target.closest('.proc-row');
   if (!btn) return;
@@ -262,8 +211,7 @@ processView.addEventListener('click', (e) => {
 });
 
 
-// 5. Recent events: a timeline with explanations
-const eventSection = document.querySelector('#events');
+// 5. Recent events: a timeline with inline detail (now inside Activity → Session events)
 const eventCard = document.createElement('div');
 eventCard.className = 'flow-inspector';
 eventCard.innerHTML = '<div class="inspector-empty">Select an event to see what opening or closing a connection means.</div>';
@@ -273,9 +221,10 @@ eventIntro.className = 'learn-note events-intro';
 eventIntro.innerHTML = '<b>What is an event?</b> Every few seconds the monitor compares the list of open connections with the previous one. A new line means an app <b>opened</b> a connection (the TCP handshake finished); a missing line means it <b>closed</b> one (FIN or RST, or the app quit). Apps open and close connections all the time; this is normal.';
 document.querySelector('#event-list').before(eventIntro);
 
-const prevRenderEvents = renderEvents;
-renderEvents = function () {
-  prevRenderEvents();
+let openEventId = null;
+const eventId = (ev) => `${ev.time.getTime()}|${ev.kind}|${ev.pid}|${ev.remote}`;
+
+LW.on('afterRenderEvents', () => {
   if (!history.length) return;
   const flaggedApps = new Set(markers.map((m) => m.app));
   const perMinute = new Map();
@@ -296,12 +245,21 @@ renderEvents = function () {
     const verb = ev.kind === 'close' ? 'closed' : 'opened';
     return `<button type="button" class="ev-row" data-i="${i}"><span class="ev-time">${esc(ev.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</span><span class="ev-dot" style="background:${color}"></span><span class="ev-text">${ev.process ? `${flagged ? '! ' : ''}<b>${esc(ev.process)}</b> ${verb} a connection to <b>${esc(ip ? destLabel(ip) : '')}</b>` : esc(ev.text)}</span><span class="ev-kind">${esc(ev.process ? describeProcess(ev.process).kind : '')}</span></button>`;
   }).join('');
-};
+  if (openEventId) {
+    const idx = history.findIndex((ev) => eventId(ev) === openEventId);
+    const btn = idx >= 0 && eventList.querySelector(`.ev-row[data-i="${idx}"]`);
+    if (btn) { btn.classList.add('ev-open-row'); btn.after(eventCard); }
+  }
+});
 eventList.addEventListener('click', (e) => {
   const btn = e.target.closest('.ev-row');
   if (!btn) return;
   const ev = history[Number(btn.dataset.i)];
   if (!ev || !ev.process) return;
+  const id = eventId(ev);
+  eventList.querySelectorAll('.ev-open-row').forEach((b) => b.classList.remove('ev-open-row'));
+  if (openEventId === id) { openEventId = null; eventCard.remove(); return; }
+  openEventId = id;
   const d = describeProcess(ev.process);
   const ip = hostOf(ev.remote);
   const open = ev.kind !== 'close';
@@ -309,6 +267,11 @@ eventList.addEventListener('click', (e) => {
   <div class="inspector-grid"><div><span>From (your socket)</span><strong>${esc(ev.local || '')}</strong></div><div><span>To</span><strong>${esc(destLabel(ip))} · ${esc(ev.remote)}</strong></div><div><span>Protocol</span><strong>${esc(ev.protocol || '')}</strong></div><div><span>When</span><strong>${esc(ev.time.toLocaleString())}</strong></div></div>
   <p class="learn-note">${open ? '<b>Opened</b>: the app and the server finished the TCP handshake (SYN, SYN+ACK, ACK) and can now send data. Short-lived connections are normal: apps open one, fetch something, and close it.' : '<b>Closed</b>: one side sent FIN to finish politely, or RST to cut it off, or the app quit. The socket port on your Mac is free again a little later.'}</p>${explainBlock()}`;
   bindExplain(eventCard, { kind: `connection ${open ? 'opened' : 'closed'}`, process: ev.process, category_here: d.kind, destination: destLabel(ip), remote: ev.remote, protocol: ev.protocol });
+  btn.classList.add('ev-open-row');
+  btn.after(eventCard);
+  eventCard.classList.add('ev-inline');
+  if (ev.pid) investigate(eventCard, ev.pid);
+  eventCard.scrollIntoView({ block: 'nearest', behavior: motionOn ? 'smooth' : 'auto' });
 });
 
 // 6. Motion: traffic you can see. Speed follows the app's current traffic.
@@ -369,65 +332,24 @@ function routeSvg(row) {
   const title = `${row.process}: sending ${formatRate(out)}, receiving ${formatRate(inn)} ${own ? '(this connection)' : '(whole app)'}`;
   return `<svg class="route-svg" viewBox="0 0 160 26" preserveAspectRatio="none" role="img" aria-label="${esc(title)}"><title>${esc(title)}</title>${lane(8, out, 'out')}${lane(18, inn, 'in')}<path d="M152 4 L158 8 L152 12" class="flow-head" stroke="${color}"/><path d="M8 14 L2 18 L8 22" class="flow-head" stroke="${color}"/></svg>`;
 }
-const prevRenderConnections = renderConnections;
-renderConnections = function (rows) {
-  updateSocketRates(rows);
-  prevRenderConnections(rows);
+LW.on('snapshotData', updateSocketRates);
+LW.on('afterRenderConnections', (rows) => {
   list.querySelectorAll('.connection-row').forEach((el) => {
     const row = rows[Number(el.dataset.index)];
     const route = el.querySelector('.route');
     if (row && route) { route.classList.add('route-live'); route.innerHTML = routeSvg(row); }
   });
-};
+});
 const routeHelp = document.createElement('p');
 routeHelp.className = 'learn-note route-help';
 routeHelp.innerHTML = '<b>Reading the routes.</b> Upper lane: data your Mac <b>sends</b>, flowing right. Lower lane: data it <b>receives</b>, flowing left. Faster flow means more bytes per second. Still, faint lines are open connections with no traffic right now. Each line moves at the speed of its own connection, measured from nettop byte counters between refreshes. A new connection uses its app\'s speed until the second refresh. Colours: grey for Apple system, blue for apps, red for something that needs a look.';
 document.querySelector('#activity .table-head').before(routeHelp);
 
-// Map lines flow too, at the app's speed.
-const prevRenderMap2 = renderMap;
-renderMap = function () {
-  prevRenderMap2();
-  const rateByApp = new Map();
-  for (const s of currentProcessStats.values()) rateByApp.set(s.process, (rateByApp.get(s.process) || 0) + s.sentRate + s.receivedRate);
-  mapSvg.querySelectorAll('.map-line').forEach((p) => {
-    const dur = flowDuration(rateByApp.get(p.dataset.key.split('|')[0]) || 0);
-    p.classList.toggle('map-flow', dur > 0);
-    p.style.setProperty('--dur', `${dur}s`);
-  });
-};
-
 KNOWN.splice(KNOWN.length - 1, 0,
   [/^Codex/, 'App', 'OpenAI Codex, a coding assistant. Talks to OpenAI and Google cloud servers.'],
   [/^node_repl$/, 'Developer tool', 'A Node.js process started by a developer tool or assistant to run code. Check which app started it if unsure.']);
 
-// 7. Events: open the detail right under the clicked event, and keep it open across refreshes.
-let openEventId = null;
-const eventId = (ev) => `${ev.time.getTime()}|${ev.kind}|${ev.pid}|${ev.remote}`;
-const prevRenderEvents2 = renderEvents;
-renderEvents = function () {
-  prevRenderEvents2();
-  if (!openEventId) return;
-  const i = history.findIndex((ev) => eventId(ev) === openEventId);
-  const btn = i >= 0 && eventList.querySelector(`.ev-row[data-i="${i}"]`);
-  if (btn) { btn.classList.add('ev-open-row'); btn.after(eventCard); }
-};
-eventList.addEventListener('click', (e) => {
-  const btn = e.target.closest('.ev-row');
-  if (!btn) return;
-  const ev = history[Number(btn.dataset.i)];
-  if (!ev) return;
-  const id = eventId(ev);
-  eventList.querySelectorAll('.ev-open-row').forEach((b) => b.classList.remove('ev-open-row'));
-  if (openEventId === id) { openEventId = null; eventCard.remove(); return; }
-  openEventId = id;
-  btn.classList.add('ev-open-row');
-  btn.after(eventCard);
-  eventCard.classList.add('ev-inline');
-  eventCard.scrollIntoView({ block: 'nearest', behavior: motionOn ? 'smooth' : 'auto' });
-});
-
-// 8. Capture, made visual: timeline, protocol mix, hosts, colored rows, inline detail.
+// 7. Capture, made visual: timeline, protocol mix, hosts, colored rows, inline detail.
 const PROTO_COLORS = { TLS: '#3f6fa8', QUIC: '#6b7fb0', TCP: '#7a8fa6', UDP: '#9aa7b6', DNS: '#5f8a5a', MDNS: '#8fb08a', ICMP: '#b0704f', ARP: '#9a7d3a', HTTP: '#b5473f', Other: '#c4c7c2' };
 function protoFamily(p) {
   const x = String(p || '').toUpperCase();
@@ -444,9 +366,7 @@ capVisual.className = 'cap-visual';
 cap.summary.after(capVisual);
 let openPacket = -1;
 
-const prevRenderCapture = renderCapture;
-renderCapture = function () {
-  prevRenderCapture();
+LW.on('afterRenderCapture', () => {
   if (!capPackets.length) { capVisual.innerHTML = ''; return; }
   // Timeline: packets per half second, split by who sent them.
   const last = Math.max(...capPackets.map((p) => Number(p.time) || 0), 0.5);
@@ -457,7 +377,7 @@ renderCapture = function () {
     b[p.process ? roleOf(p.process) : 'none'] += 1;
   }
   const maxB = Math.max(1, ...buckets.map((b) => b.app + b.system + b.none));
-  const timeline = `<div class="cap-block"><b>Packets over time</b><div class="ev-chart cap-chart">${buckets.map((b, i) => `<div class="ev-col" title="${(i * 0.5).toFixed(1)} s: ${b.app} app, ${b.system} system, ${b.none} not matched"><span style="height:${(b.app / maxB) * 100}%;background:${ROLE.app}"></span><span style="height:${(b.system / maxB) * 100}%;background:${ROLE.system}"></span><span style="height:${(b.none / maxB) * 100}%;background:#d9dbd6"></span>${i % 4 === 0 ? `<small>${(i * 0.5).toFixed(0)} s</small>` : ''}</div>`).join('')}</div><div class="proc-legend"><span><i style="background:${ROLE.app}"></i>apps</span><span><i style="background:${ROLE.system}"></i>Apple system</span><span><i style="background:#d9dbd6"></i>not matched to an app (often local network chatter)</span></div></div>`;
+  const timeline = `<div class="cap-block"><b>Packets over time</b><div class="ev-chart cap-chart">${buckets.map((b, i) => `<div class="ev-col" title="${(i * 0.5).toFixed(1)} s: ${b.app} app, ${b.system} system, ${b.none} not matched"><span style="height:${(b.app / maxB) * 100}%;background:${ROLE.app}"></span><span style="height:${(b.system / maxB) * 100}%;background:${ROLE.system}"></span><span style="height:${(b.none / maxB) * 100}%;background:var(--line)"></span>${i % 4 === 0 ? `<small>${(i * 0.5).toFixed(0)} s</small>` : ''}</div>`).join('')}</div><div class="proc-legend"><span><i style="background:${ROLE.app}"></i>apps</span><span><i style="background:${ROLE.system}"></i>Apple system</span><span><i style="background:var(--line)"></i>not matched to an app (often local network chatter)</span></div></div>`;
   // Protocol mix as one stacked bar with direct labels.
   const fam = new Map();
   for (const p of capPackets) fam.set(protoFamily(p.protocol), (fam.get(protoFamily(p.protocol)) || 0) + 1);
@@ -484,13 +404,13 @@ renderCapture = function () {
     const p = capPackets[Number(tr.dataset.i)];
     if (!p) return;
     const procCell = tr.children[2];
-    const dot = p.process ? roleColor(p.process) : '#d9dbd6';
+    const dot = p.process ? roleColor(p.process) : 'var(--line)';
     procCell.innerHTML = `<span class="ev-dot cap-dot" style="background:${dot}"></span>${esc(p.process || 'not matched')}`;
     const protoCell = tr.children[5];
     protoCell.innerHTML = `<span class="proto-chip" style="background:${PROTO_COLORS[protoFamily(p.protocol)]}">${esc(p.protocol)}</span>`;
   });
   if (openPacket >= 0) attachPacketDetail(openPacket);
-};
+});
 function attachPacketDetail(i) {
   const tr = cap.rows.querySelector(`tr[data-i="${i}"]`);
   if (!tr) return;
@@ -550,21 +470,14 @@ async function investigate(container, pid) {
     box.innerHTML = `<b>Investigate this process</b><p class="learn-note">${esc(e.message)}. It may have exited.</p>`;
   }
 }
-const prevSelectOnMap2 = selectOnMap;
-selectOnMap = function (sel) {
-  prevSelectOnMap2(sel);
+LW.on('afterSelectOnMap', (sel) => {
   const row = sel.app && activeRows.find((r) => r.process === sel.app && (!sel.ip || hostOf(r.remote) === sel.ip));
   if (row) investigate(mapDetail, row.pid);
-};
+});
 processView.addEventListener('click', (e) => {
   const btn = e.target.closest('.proc-row');
   const r = btn && processRows[Number(btn.dataset.i)];
   if (r) investigate(processCard, r.pid);
-});
-eventList.addEventListener('click', (e) => {
-  const btn = e.target.closest('.ev-row');
-  const ev = btn && history[Number(btn.dataset.i)];
-  if (ev && ev.pid && openEventId) investigate(eventCard, ev.pid);
 });
 
 // 10. Settings, as a picture of what runs where.
@@ -616,5 +529,7 @@ async function renderSettings() {
     renderSettings();
   });
 }
-document.querySelector('a[href="#settings"]').addEventListener('click', () => renderSettings());
-renderSettings();
+window.addEventListener('lw:view-changed', (e) => {
+  if (e.detail?.view === '#settings') renderSettings();
+});
+if (document.querySelector('#settings')?.classList.contains('active-view')) renderSettings();

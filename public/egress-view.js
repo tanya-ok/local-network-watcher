@@ -68,6 +68,7 @@
   }
 
   async function load() {
+    if (document.hidden) return;
     try { render(await (await fetch('/api/egress', { cache: 'no-store' })).json()); } catch { note.textContent = 'Egress status could not be loaded.'; }
   }
 
@@ -85,10 +86,13 @@
   });
   function sync() {
     clearInterval(timer);
-    if (location.hash !== '#egress') return;
+    if (!document.querySelector('#egress')?.classList.contains('active-view')) return;
     load();
     timer = setInterval(load, 5000);
   }
-  window.addEventListener('hashchange', sync);
+  window.addEventListener('lw:view-changed', sync);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && document.querySelector('#egress')?.classList.contains('active-view')) load();
+  });
   sync();
 })();

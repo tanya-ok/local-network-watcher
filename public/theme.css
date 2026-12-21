@@ -50,3 +50,12 @@ body,.rail,.content,.topline,.summary,.view,.settings-sheet,.process-list,.event
 .security-marker>div:first-child span{color:var(--rust)}
 @media(max-width:700px){.topline-actions{align-items:flex-end;flex-direction:column;gap:7px}.theme-toggle{padding:6px 8px}}
 .connection-row:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+.console-drawer{margin:22px 0 8px;border:1px solid var(--line);border-radius:6px;background:var(--sheet)}
+.console-drawer-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;cursor:pointer;list-style:none;user-select:none}
+.console-drawer-summary::-webkit-details-marker{display:none}
+.console-drawer-summary:hover{background:color-mix(in srgb,var(--soft-moss) 40%,transparent)}
+.console-drawer-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;font-size:13px;font-weight:550;color:var(--ink)}
+.console-drawer-title b{color:var(--moss);font:16px ui-monospace,Menlo,monospace}
+.console-drawer-title small{font-weight:400;font-size:11px;color:var(--muted)}
+.console-drawer[open] .console-drawer-summary{border-bottom:1px solid var(--line)}
+.console-drawer .console-panel{margin:0;border:0;border-radius:0 0 6px 6px}

@@ -4,7 +4,7 @@
 
 ![Follow a connection: six stops from an app on this Mac to a remote endpoint](docs/images/follow-a-connection.svg)
 
-*Illustrative view of Flight Map with synthetic data.*
+*Illustrative view of Connection Lab's Flight Path with synthetic data.*
 
 I built Local Network Watcher because I wanted to follow one connection from the app that opened it to the point where my Mac's view ends. It starts with a question: where does this connection go, and what can my Mac actually show me?
 
@@ -25,9 +25,9 @@ Start here:
    ```
 
 2. Open <http://127.0.0.1:4317>.
-3. Go to **Flight Map**.
-4. Choose an **Active connection**.
-5. Read the path from left to right. Click any stop to see its evidence.
+3. Go to **Connection Lab** (unified Flight Path + 7-layer byte walkthrough).
+4. Choose a **Connection**.
+5. Read the flight path from left to right and click any stop or layer tab to inspect syscalls, DNS, TCP/UDP, TLS 1.3, header bytes, and NAT.
 
 Set `PORT` to use another local port.
 
@@ -56,7 +56,9 @@ The animated plane helps you read the path. It is not a moving packet.
 
 | If you want to | Open |
 | --- | --- |
-| See all apps and their destinations | **Map** |
+| See live sockets and session open/close events | **Activity** |
+| Follow a socket's flight path and walk through all 7 network layers | **Connection Lab** |
+| See all apps, destinations, and the collapsible investigation console | **Map** |
 | See traffic for each process | **Processes** |
 | Check the code signature and parent of a process | **Security** |
 | See what launchd starts | **Persistence** |
@@ -89,7 +91,7 @@ You can also stop, pause, resume or restart some of your own processes. Each act
 
 ## What the App Can and Cannot See
 
-1. Snapshots refresh every 3 seconds. The background sampler runs every 15 seconds, so brief connections can be missed.
+1. Snapshots refresh every 3 seconds while the page is visible (pausing automatically in background tabs, with a 1.5-second snapshot cache on the local server). The background sampler runs every 15 seconds, so brief connections can be missed.
 2. macOS may hide details of protected processes. Normal monitoring does not request administrator access.
 3. Process totals include every connection of the process. They are not per-socket measurements.
 4. Process names in a packet capture are matched by local port. It is a best-effort match.

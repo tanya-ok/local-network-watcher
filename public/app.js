@@ -1,4 +1,15 @@
+const LW = (window.LW = {
+  hooks: {},
+  on(name, fn) { (this.hooks[name] ||= []).push(fn); },
+  run(name, ...args) { for (const fn of this.hooks[name] || []) fn(...args); },
+});
+
 const list = document.querySelector('#connection-list');
+const activityConnectionsPanel = document.querySelector('#activity-connections-panel');
+const activityEventsPanel = document.querySelector('#activity-events-panel');
+const activityFilterWrap = document.querySelector('#activity-filter-wrap');
+const eventsBadge = document.querySelector('#events-badge');
+let activityTab = 'connections';
 const processList = document.querySelector('#process-list');
 const processShowAll = document.querySelector('#process-show-all');
 const processSearch = document.querySelector('#process-search');
@@ -35,22 +46,24 @@ function stamp(process) {
 function renderConnections(rows) {
   activeRows = rows;
   count.textContent = String(rows.length);
+  if (!isViewActive('#activity') || activityTab !== 'connections') return;
   if (!rows.length) {
     list.innerHTML = '<div class="empty-state">No remote connections are visible in this snapshot. Local-only and protected sockets may not appear here.</div>';
     return;
   }
-  list.innerHTML = rows.map((row) => {
+  list.innerHTML = rows.map((row, idx) => {
     const key = [row.pid, row.protocol, row.local, row.remote].join('|');
     const fresh = !known.has(key);
     const label = `${row.protocol || 'Network'} · PID ${row.pid}`;
-    return `<article class="connection-row${fresh ? ' first-seen' : ''}" tabindex="0" data-first-seen="${fresh}" data-index="${rows.indexOf(row)}">
+    return `<article class="connection-row${fresh ? ' first-seen' : ''}" tabindex="0" data-first-seen="${fresh}" data-index="${idx}">
       <div class="process-cell"><span class="process-stamp">${esc(stamp(row.process))}</span><div><strong title="${esc(row.process)}">${esc(row.process)}</strong><small>${esc(label)}</small></div></div>
       <div class="route" aria-hidden="true"></div>
       <div class="remote-cell"><strong title="${esc(row.remote)}">${esc(row.remote)}</strong><small>Local ${esc(row.local)}${row.receivedBytes == null ? '' : ` · in ${esc(formatBytes(row.receivedBytes))} · out ${esc(formatBytes(row.sentBytes))}`}</small></div>
       <span class="state">${esc(row.state || 'Open')}</span>
     </article>`;
-    }).join('');
+  }).join('');
   applyFilter();
+  LW.run('afterRenderConnections', rows);
 }
 function formatBytes(value) {
   const amount = Number(value) || 0;
@@ -108,26 +121,52 @@ function renderProcesses(processes, sampledAt, inventory = processes) {
   currentProcessStats = new Map(rows.map((row) => [row.pid, row]));
   document.querySelector('#process-count').textContent = String(networkProcessRows.length);
   document.querySelector('#live-rate').textContent = `${formatRate(networkProcessRows.reduce((sum, row) => sum + row.receivedRate, 0))} in · ${formatRate(networkProcessRows.reduce((sum, row) => sum + row.sentRate, 0))} out`;
-  renderProcessTable();
   lastMetricSample = sampledAt;
+  if (isViewActive('#processes')) {
+    renderProcessTable();
+    LW.run('afterRenderProcesses', processes, sampledAt);
+  }
+}
+function isViewActive(selector) {
+  return Boolean(document.querySelector(selector)?.classList.contains('active-view'));
+}
+function setActivityTab(tab) {
+  activityTab = tab === 'events' ? 'events' : 'connections';
+  document.querySelectorAll('[data-activity-tab]').forEach((btn) => {
+    const on = btn.dataset.activityTab === activityTab;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+  if (activityConnectionsPanel) activityConnectionsPanel.hidden = activityTab !== 'connections';
+  if (activityEventsPanel) activityEventsPanel.hidden = activityTab !== 'events';
+  if (activityFilterWrap) activityFilterWrap.hidden = activityTab !== 'connections';
+  if (activityTab === 'events') renderEvents();
+  else renderConnections(activeRows);
+}
+function updateEventsBadge() {
+  if (eventsBadge) eventsBadge.textContent = String(history.length);
 }
 function addEvent(text, date = new Date(), meta = {}) {
   history.unshift({ text, time: date, ...meta });
   history.splice(60);
-  renderEvents();
+  updateEventsBadge();
+  if (isViewActive('#activity') && activityTab === 'events') renderEvents();
 }
 function renderEvents() {
+  updateEventsBadge();
   eventList.innerHTML = history.length ? history.map((event) => `<div class="event-row"><span class="event-time">${esc(event.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</span><span>${esc(event.text)}</span></div>`).join('') : '<div class="empty-state">No changes observed yet. Events stay in memory until this page closes.</div>';
+  LW.run('afterRenderEvents');
 }
 function applyFilter() {
   const newOnly = filter.value === 'new';
   for (const row of list.querySelectorAll('.connection-row')) row.hidden = newOnly && row.dataset.firstSeen !== 'true';
 }
-async function refresh() {
-  if (busy) return;
+async function refresh({ force = false } = {}) {
+  if (busy || (!force && document.hidden)) return;
   busy = true;
   try {
-    const response = await fetch('/api/connections', { cache: 'no-store' });
+    const url = force ? '/api/connections?fresh=1' : '/api/connections';
+    const response = await fetch(url, { cache: 'no-store' });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Could not read network connections.');
     const rows = data.connections || [];
@@ -145,8 +184,9 @@ async function refresh() {
         if (!now.has(key)) addEvent(`${row.process} connection to ${row.remote} is no longer open`, new Date(), { kind: 'close', process: row.process, pid: row.pid, remote: row.remote, local: row.local, protocol: row.protocol });
       }
     }
-    renderConnections(rows);
+    LW.run('snapshotData', rows);
     renderProcesses(data.processes || [], sampleAt, data.allProcesses || data.processes || []);
+    renderConnections(rows);
     for (const row of rows) known.add([row.pid, row.protocol, row.local, row.remote].join('|'));
     firstSnapshot = false;
     const date = new Date(data.sampledAt);
@@ -154,6 +194,7 @@ async function refresh() {
     liveLabel.textContent = 'Observing';
     sampleState.textContent = `Updated ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
     lastUpdated.textContent = data.metricsWarning ? `Connection paths live · process counters unavailable: ${data.metricsWarning}` : `${data.source} · refreshes every ${data.refreshSeconds} seconds`;
+    window.dispatchEvent(new CustomEvent('lw:snapshot', { detail: { rows, sampledAt: sampleAt } }));
   } catch (error) {
     liveState.classList.add('error');
     liveLabel.textContent = 'Unavailable';
@@ -165,24 +206,32 @@ async function refresh() {
   }
 }
 
-for (const link of document.querySelectorAll('.nav-item')) {
-  link.addEventListener('click', () => {
-    document.querySelectorAll('.nav-item').forEach((item) => { item.classList.remove('active'); item.removeAttribute('aria-current'); });
-    link.classList.add('active');
-    link.setAttribute('aria-current', 'page');
-    document.querySelectorAll('.view').forEach((view) => view.classList.toggle('active-view', `#${view.id}` === link.hash));
-  });
-}
-// Direct links such as /#map must activate the requested view on first load.
-function syncViewToHash() {
-  const target = document.querySelector(`.nav-item[href="${location.hash}"]`);
+const HASH_ALIASES = { '#flight-map': '#how-it-works', '#events': '#activity' };
+function activateView(rawHash) {
+  const incoming = rawHash || '#activity';
+  const resolved = HASH_ALIASES[incoming] || incoming;
+  const target = document.querySelector(`.nav-item[href="${resolved}"]`) || document.querySelector('.nav-item[href="#activity"]');
   if (!target) return;
   document.querySelectorAll('.nav-item').forEach((item) => { item.classList.remove('active'); item.removeAttribute('aria-current'); });
   target.classList.add('active');
   target.setAttribute('aria-current', 'page');
   document.querySelectorAll('.view').forEach((view) => view.classList.toggle('active-view', `#${view.id}` === target.hash));
-  // Wait until the map filter and other page state have initialized below.
-  if (target.hash === '#map') setTimeout(() => renderMap(), 0);
+  if (incoming === '#events') setActivityTab('events');
+  else if (target.hash === '#activity') setActivityTab(activityTab);
+  else if (target.hash === '#processes') { renderProcessTable(); LW.run('afterRenderProcesses', networkProcessRows, lastMetricSample); }
+  else if (target.hash === '#map') setTimeout(() => renderMap(), 0);
+  window.dispatchEvent(new CustomEvent('lw:view-changed', { detail: { view: target.hash, raw: incoming } }));
+}
+
+for (const link of document.querySelectorAll('.nav-item')) {
+  link.addEventListener('click', () => activateView(link.hash));
+}
+document.querySelectorAll('[data-activity-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => setActivityTab(btn.dataset.activityTab));
+});
+// Direct links such as /#map, /#flight-map, /#events must activate the requested view on first load.
+function syncViewToHash() {
+  if (location.hash) activateView(location.hash);
 }
 const themeToggle = document.querySelector('#theme-toggle');
 function applyTheme(theme) {
@@ -203,7 +252,7 @@ themeToggle?.addEventListener('click', () => {
 });
 syncViewToHash();
 window.addEventListener('hashchange', syncViewToHash);
-document.querySelector('#refresh').addEventListener('click', refresh);
+document.querySelector('#refresh').addEventListener('click', () => refresh({ force: true }));
 document.querySelector('#clear-events').addEventListener('click', () => { history.length = 0; renderEvents(); });
 filter.addEventListener('change', applyFilter);
 list.addEventListener('keydown', (event) => {
@@ -216,11 +265,17 @@ list.addEventListener('click', (event) => {
   const row = activeRows[Number(card.dataset.index)];
   if (!row) return;
   const stats = currentProcessStats.get(row.pid);
-  document.querySelector('#flow-inspector').innerHTML = `<div class="inspector-grid"><div><span>Process</span><strong>${esc(row.process)} · PID ${esc(row.pid)}</strong></div><div><span>Protocol / state</span><strong>${esc(row.protocol)} · ${esc(row.state)}</strong></div><div><span>Local endpoint</span><strong>${esc(row.local)}</strong></div><div><span>Remote endpoint</span><strong>${esc(row.remote)}</strong></div>${stats ? `<div><span>Process traffic received</span><strong>${formatBytes(stats.receivedBytes)} · ${Number(stats.receivedPackets).toLocaleString()} packets</strong></div><div><span>Process traffic sent</span><strong>${formatBytes(stats.sentBytes)} · ${Number(stats.sentPackets).toLocaleString()} packets</strong></div>` : ''}</div><p class="inspector-caption">Counters belong to the whole process and cannot be attributed to this one socket.</p>`;
+  document.querySelector('#flow-inspector').innerHTML = `<div class="inspector-grid"><div><span>Process</span><strong>${esc(row.process)} · PID ${esc(row.pid)}</strong></div><div><span>Protocol / state</span><strong>${esc(row.protocol)} · ${esc(row.state)}</strong></div><div><span>Local endpoint</span><strong>${esc(row.local)}</strong></div><div><span>Remote endpoint</span><strong>${esc(row.remote)}</strong></div>${stats ? `<div><span>Process traffic received</span><strong>${formatBytes(stats.receivedBytes)} · ${Number(stats.receivedPackets).toLocaleString()} packets</strong></div><div><span>Process traffic sent</span><strong>${formatBytes(stats.sentBytes)} · ${Number(stats.sentPackets).toLocaleString()} packets</strong></div>` : ''}</div><p class="inspector-caption">Counters belong to the whole process and cannot be attributed to this one socket. <a class="text-button" href="#how-it-works" data-lab-key="${esc([row.pid, row.protocol, row.local, row.remote].join('|'))}">Trace flight path &amp; bytes in Connection Lab ↗</a></p>`;
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    refresh();
+    loadMarkers();
+  }
 });
 renderEvents();
-refresh();
-window.setInterval(refresh, 3000);
+refresh({ force: true });
+window.setInterval(() => refresh(), 3000);
 // Packet capture
 const cap = {
   iface: document.querySelector('#cap-iface'), dur: document.querySelector('#cap-dur'), start: document.querySelector('#cap-start'), displayFilter: document.querySelector('#cap-display-filter'),
@@ -276,6 +331,7 @@ function renderCapture() {
   const q = cap.filter.value.trim().toLowerCase();
   const shown = capPackets.map((p, i) => [p, i]).filter(([p]) => !q || [p.protocol, p.src, p.dst, p.srcName, p.dstName, p.process, p.dnsQry, p.info].join(' ').toLowerCase().includes(q));
   cap.rows.innerHTML = shown.slice(0, 1500).map(([p, i]) => `<tr data-i="${i}" tabindex="0"><td>${esc(p.frame)}</td><td>${esc(Number(p.time).toFixed(3))}</td><td>${esc(p.process || '-')}</td><td>${esc(p.srcName || p.src || '-')}</td><td>${esc(p.dstName || p.dst || '-')}</td><td>${esc(p.protocol)}</td><td>${esc(p.len)}</td><td class="cap-info">${esc(p.info)}</td></tr>`).join('') || '<tr><td colspan="8" class="empty-cell">No packets match this filter.</td></tr>';
+  LW.run('afterRenderCapture');
 }
 function packetLayerDetails(p) {
   const groups = [
@@ -296,7 +352,9 @@ function showPacket(i) {
   if (!p) return;
   cap.rows.querySelectorAll('tr').forEach((tr) => tr.classList.toggle('selected', tr.dataset.i === String(i)));
   const rows = [['Frame', p.frame], ['Time', `${p.time} s`], ['Length', `${p.len} bytes`], ['Process', p.process || 'Not matched to an open connection'], ['Source', `${p.src || '-'}${p.sport ? ':' + p.sport : ''}${p.srcName ? ' (' + p.srcName + ')' : ''}`], ['Destination', `${p.dst || '-'}${p.dport ? ':' + p.dport : ''}${p.dstName ? ' (' + p.dstName + ')' : ''}`], ['Protocol', p.protocol], ['DNS question', p.dnsQry], ['TLS server name', p.tlsSNI], ['HTTP host', p.httpHost], ['Info', p.info]];
-  cap.detail.innerHTML = `<div class="inspector-grid">${rows.filter(([, v]) => v).map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>${packetLayerDetails(p)}<p class="packet-limit-note">Process is a best-effort match by local port, not a kernel-level packet attribution. TShark can dissect only what this interface observed. TLS application data remains encrypted; port 443 alone does not prove TLS.</p>`;
+  cap.detail.innerHTML = `<div class="inspector-grid">${rows.filter(([, v]) => v).map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>${packetLayerDetails(p)}<p class="packet-limit-note">Process is a best-effort match by local port, not a kernel-level packet attribution. TShark can dissect only what this interface observed. TLS application data remains encrypted; port 443 alone does not prove TLS.</p>${layersHtml(p)}${explainBlock()}`;
+  bindExplain(cap.detail, { kind: 'packet', process: p.process, source: p.srcName || p.src, destination: p.dstName || p.dst, source_port: p.sport, destination_port: p.dport, protocol: p.protocol, length: p.len, dns_question: p.dnsQry, tls_server_name: p.tlsSNI, info: p.info });
+  LW.run('afterShowPacket', i);
 }
 async function loadInterfaces() {
   try {
@@ -510,6 +568,12 @@ function renderMap() {
     mapSvg.append(g);
   });
   applyMapSelection();
+  const flagged = markers.filter((m) => !isRoutine(m));
+  const flaggedApps = new Set(flagged.map((m) => m.app));
+  const flaggedIps = new Set(flagged.map((m) => m.ip).filter(Boolean));
+  mapSvg.querySelectorAll('.map-node').forEach((g) => g.classList.toggle('flag', flaggedApps.has(g.dataset.app) || flaggedIps.has(g.dataset.ip)));
+  mapSvg.querySelectorAll('.map-line').forEach((p) => { const [a, ip] = p.dataset.key.split('|'); p.classList.toggle('flag', flagged.some((m) => m.app === a && m.ip === ip)); });
+  LW.run('afterRenderMap');
   lookupNames(dests);
 }
 function selectOnMap({ app, ip }) {
@@ -528,10 +592,13 @@ function selectOnMap({ app, ip }) {
   if (bytes) item.bytes_in_last_capture = bytes;
   const rows = Object.entries(item).filter(([k, v]) => k !== 'kind' && v !== '' && v != null);
   const socketRows = app && ip ? activeRows.filter((r) => r.process === app && hostOf(r.remote) === ip).slice(0, 4) : [];
-  const socketHtml = socketRows.length ? `<div class="socket-diagram">${socketRows.map((r) => `<div class="socket-row"><span class="sock-end">${esc(r.process)}<small>${esc(r.local)}</small></span><span class="sock-pipe">${esc(r.protocol)} · ${esc(r.state)}</span><span class="sock-end">${esc(destLabel(ip))}<small>${esc(r.remote)}</small></span></div>`).join('')}<p class="learn-note"><b>What is a socket?</b> macOS creates a communication endpoint in its kernel and gives the app a file-descriptor handle to it. Once connected, the flow can be described by its protocol and the local and remote IP-address/port pairs shown above. The handle itself is not an IP address.</p></div>` : '';
+  const primaryRow = socketRows[0];
+  const labLink = primaryRow ? `<p class="inspector-caption"><a class="text-button" href="#how-it-works" data-lab-key="${esc([primaryRow.pid, primaryRow.protocol, primaryRow.local, primaryRow.remote].join('|'))}">Trace flight path &amp; bytes in Connection Lab ↗</a></p>` : '';
+  const socketHtml = socketRows.length ? `<div class="socket-diagram">${socketRows.map((r) => `<div class="socket-row"><span class="sock-end">${esc(r.process)}<small>${esc(r.local)}</small></span><span class="sock-pipe">${esc(r.protocol)} · ${esc(r.state)}</span><span class="sock-end">${esc(destLabel(ip))}<small>${esc(r.remote)}</small></span></div>`).join('')}${labLink}<p class="learn-note"><b>What is a socket?</b> macOS creates a communication endpoint in its kernel and gives the app a file-descriptor handle to it. Once connected, the flow can be described by its protocol and the local and remote IP-address/port pairs shown above. The handle itself is not an IP address.</p></div>` : '';
   const judge = ip && !isPrivate(ip) ? `<div class="judge"><b>How to judge an address</b><ul><li>Who owns it: <span class="owner-line">looking up…</span></li><li>Does the owner fit the app? A password manager talking to Amazon CloudFront is normal; a calculator talking to an unknown host abroad is not.</li><li>Port 443 is ordinary encrypted web traffic. Unusual ports deserve a second look.</li><li>New, at night, or from an app that never went online before: worth a check, not proof of harm.</li></ul><small>Owner lookup asks the public internet registry (whois) about this address.</small></div>` : '';
   mapDetail.innerHTML = `<div class="inspector-grid">${rows.map(([k, v]) => `<div><span>${esc(k.replace(/_/g, ' '))}</span><strong>${esc(v)}</strong></div>`).join('')}</div>${socketHtml}${judge}${explainBlock()}`;
   bindExplain(mapDetail, item);
+  LW.run('afterSelectOnMap', { app, ip });
   if (judge) {
     fetch(`/api/owner?ip=${encodeURIComponent(ip)}`, { cache: 'no-store' }).then((r) => r.json()).then((o) => {
       const line = mapDetail.querySelector('.owner-line');
@@ -573,18 +640,9 @@ mapSvg.addEventListener('click', (e) => {
 });
 mapSvg.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); } });
 mapScope.addEventListener('change', () => renderMap());
-document.querySelector('a[href="#map"]').addEventListener('click', () => setTimeout(() => renderMap(), 0));
-setInterval(() => renderMap(), 3000);
-
-// Explain a captured packet too
-const baseShowPacket = showPacket;
-showPacket = function (i) {
-  baseShowPacket(i);
-  const p = capPackets[i];
-  if (!p) return;
-  cap.detail.insertAdjacentHTML('beforeend', layersHtml(p) + explainBlock());
-  bindExplain(cap.detail, { kind: 'packet', process: p.process, source: p.srcName || p.src, destination: p.dstName || p.dst, source_port: p.sport, destination_port: p.dport, protocol: p.protocol, length: p.len, dns_question: p.dnsQry, tls_server_name: p.tlsSNI, info: p.info });
-};
+window.addEventListener('lw:snapshot', () => {
+  if (isViewActive('#map')) renderMap();
+});
 
 const APP_PROTOCOLS = {
   TLS: 'TLS wraps the conversation in encryption. You can see who it talks to (server name), not what it says.',
@@ -622,7 +680,8 @@ const SEV_LABEL = { attention: 'Needs a look', notice: 'Worth knowing', info: 'R
 const SEV_ORDER = { attention: 0, notice: 1, info: 2 };
 const sevOf = (m) => m.severity || 'notice';
 const isRoutine = (m) => sevOf(m) === 'info';
-async function loadMarkers() {
+async function loadMarkers({ force = false } = {}) {
+  if (!force && document.hidden) return;
   try {
     const res = await fetch('/api/markers', { cache: 'no-store' });
     const data = await res.json();
@@ -696,21 +755,12 @@ attention.addEventListener('click', async (e) => {
     mapDetail.insertAdjacentHTML('afterbegin', note);
   }
 });
-const baseRenderMap = renderMap;
-renderMap = function () {
-  baseRenderMap();
-  const flagged = markers.filter((m) => !isRoutine(m));
-  const flaggedApps = new Set(flagged.map((m) => m.app));
-  const flaggedIps = new Set(flagged.map((m) => m.ip).filter(Boolean));
-  mapSvg.querySelectorAll('.map-node').forEach((g) => g.classList.toggle('flag', flaggedApps.has(g.dataset.app) || flaggedIps.has(g.dataset.ip)));
-  mapSvg.querySelectorAll('.map-line').forEach((p) => { const [a, ip] = p.dataset.key.split('|'); p.classList.toggle('flag', flagged.some((m) => m.app === a && m.ip === ip)); });
-};
 document.querySelector('#forget-history').addEventListener('click', async (e) => {
   const button = e.target;
   if (button.dataset.armed !== 'yes') { button.dataset.armed = 'yes'; button.textContent = 'Press again to delete. Learning starts over.'; return; }
   await fetch('/api/history', { method: 'DELETE' });
   button.dataset.armed = ''; button.textContent = 'Deleted. Learning started over.';
-  loadMarkers();
+  loadMarkers({ force: true });
 });
-loadMarkers();
-setInterval(loadMarkers, 15000);
+loadMarkers({ force: true });
+setInterval(() => loadMarkers(), 15000);

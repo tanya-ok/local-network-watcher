@@ -119,7 +119,7 @@ function renderAtlas() {
 }
 
 async function loadAtlas() {
-  if (atlasBusy || !document.querySelector('#star-atlas')?.classList.contains('active-view')) return;
+  if (document.hidden || atlasBusy || !document.querySelector('#star-atlas')?.classList.contains('active-view')) return;
   atlasBusy = true;
   try {
     if (!atlasEstimate) { try { atlasEstimate = await (await fetch('/api/home-estimate', { cache: 'no-store' })).json(); } catch { atlasEstimate = {}; } }
@@ -148,7 +148,10 @@ atlasHomeForm.addEventListener('submit', (e) => {
   renderAtlas();
 });
 { const h = atlasHome(); if (!h.unset) { atlasHomeForm.lat.value = h.lat; atlasHomeForm.lon.value = h.lon; } }
-window.addEventListener('hashchange', () => { if (location.hash === '#star-atlas') loadAtlas(); });
-window.addEventListener('markers-updated', renderAtlas);
+window.addEventListener('lw:view-changed', (e) => { if (e.detail?.view === '#star-atlas') loadAtlas(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAtlas(); });
+window.addEventListener('markers-updated', () => {
+  if (document.querySelector('#star-atlas')?.classList.contains('active-view')) renderAtlas();
+});
 loadAtlas();
 setInterval(loadAtlas, 5000);

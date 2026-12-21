@@ -19,7 +19,8 @@
 <link rel="stylesheet" href="/persistence.css"><script defer src="/persistence-view.js"></script>
   <script defer src="/console.js"></script>
   <script defer src="/howitworks.js"></script>
-  <script defer src="/flight-map.js"></script>
+  <link rel="stylesheet" href="/network-lab.css">
+  <script defer src="/network-lab.js"></script>
   <script defer src="/star-atlas.js"></script>
 </head>
 <body>
@@ -33,9 +34,8 @@
         <a class="nav-item" href="#processes"><span class="nav-icon">⌘</span>Processes</a>
         <a class="nav-item" href="#persistence"><span class="nav-icon">↻</span>Persistence</a>
         <a class="nav-item" href="#egress"><span class="nav-icon">⇥</span>Egress</a>
-        <a class="nav-item" href="#events"><span class="nav-icon">≋</span>Events</a>
         <a class="nav-item" href="#capture"><span class="nav-icon">◎</span>Capture</a>
-        <a class="nav-item" href="#flight-map"><span class="nav-icon">✈</span>Flight Map</a>
+        <a class="nav-item" href="#how-it-works"><span class="nav-icon">◈</span>Connection Lab</a>
         <a class="nav-item" href="#star-atlas"><span class="nav-icon">✦</span>Star Atlas</a>
         <a class="nav-item" href="#settings"><span class="nav-icon">⚙</span>Settings</a>
       </nav>
@@ -45,23 +45,32 @@
       <header class="topline"><div><span class="eyebrow">Local network monitor</span><h1>Where things go</h1><p class="intro">A live view of connections open on this Mac.</p></div><div class="topline-actions"><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme"><span aria-hidden="true">☼</span><span>Light mode</span></button><div class="live-state"><span class="live-dot"></span><span id="live-label">Connecting…</span></div></div></header>
       <section class="summary" aria-label="Current snapshot"><div class="summary-number"><strong id="connection-count">—</strong><span>open connections</span></div><div class="summary-number secondary-number"><strong id="process-count">—</strong><span>processes with network counters</span></div><div class="summary-copy"><span id="sample-state">Reading from this device</span><small id="live-rate">Waiting for first speed sample</small><small id="last-updated">Waiting for first snapshot</small></div><button id="refresh" class="text-button" type="button">Refresh now</button></section>
       <section id="activity" class="view active-view" aria-labelledby="activity-heading">
-        <div class="section-bar"><div><h2 id="activity-heading">Connection map</h2><p>Open paths from apps on this Mac to remote addresses.</p></div><label class="filter-label" for="filter">Show <select id="filter"><option value="all">All connections</option><option value="new">First seen this session</option></select></label></div>
-        <div class="table-head"><span>Process</span><span>Route</span><span>Remote address</span><span>State</span></div>
-        <div id="connection-list" class="connection-list" aria-live="polite"><div class="loading-state">Looking for open connections…</div></div>
-        <div id="flow-inspector" class="flow-inspector"><div class="inspector-empty">Select a path to inspect its process, protocol, local port and process-level traffic totals.</div></div><div class="footnote"><span class="legend-line"></span>Each line is a live socket route. Packet-level details will appear in a separate capture view.</div>
+        <div class="section-bar"><div><h2 id="activity-heading">Connection map</h2><p>Open paths from apps on this Mac to remote addresses.</p></div><div class="activity-controls"><div class="subtab-bar" role="tablist" aria-label="Activity views"><button type="button" role="tab" class="subtab active" data-activity-tab="connections" aria-selected="true">Open sockets</button><button type="button" role="tab" class="subtab" data-activity-tab="events" aria-selected="false">Session events <span id="events-badge" class="subtab-badge">0</span></button></div><label class="filter-label" id="activity-filter-wrap" for="filter">Show <select id="filter"><option value="all">All connections</option><option value="new">First seen this session</option></select></label></div></div>
+        <div id="activity-connections-panel">
+          <div class="table-head"><span>Process</span><span>Route</span><span>Remote address</span><span>State</span></div>
+          <div id="connection-list" class="connection-list" aria-live="polite"><div class="loading-state">Looking for open connections…</div></div>
+          <div id="flow-inspector" class="flow-inspector"><div class="inspector-empty">Select a path to inspect its process, protocol, local port and process-level traffic totals.</div></div><div class="footnote"><span class="legend-line"></span>Each line is a live socket route. Packet-level details will appear in a separate capture view.</div>
+        </div>
+        <div id="activity-events-panel" hidden>
+          <div class="events-subbar"><p>Connection changes observed while this page is open.</p><button class="text-button" id="clear-events" type="button">Clear history</button></div>
+          <div id="event-list" class="event-list"></div>
+        </div>
       </section>
       <section id="map" class="view" aria-labelledby="map-heading">
         <div class="section-bar"><div><h2 id="map-heading">Where things go</h2><p>Apps on the left, destinations on the right. Thicker lines carry more connections, or more bytes after a capture.</p></div><label class="filter-label" for="map-scope">Show <select id="map-scope"><option value="internet">Internet only</option><option value="all">Include local network</option></select></label></div>
         <div id="attention" class="attention" aria-live="polite"></div>
         <div class="map-wrap"><svg id="map-svg" role="img" aria-labelledby="map-heading"></svg></div>
         <div id="map-detail" class="flow-inspector"><div class="inspector-empty">Select an app, a destination or a line to see what it is.</div></div>
-        <section class="console-panel" aria-labelledby="console-heading">
-          <div class="console-head"><div><span class="eyebrow">Local investigation</span><h3 id="console-heading">Network console</h3><p>Run guided inspection commands, capture headers, or ask the local model.</p></div><span class="console-local">● LOCAL</span></div>
-          <div class="console-shortcuts"><button type="button" data-command="help">help</button><button type="button" data-command="connections">connections</button><button type="button" data-command="models">models</button><button type="button" data-command="capture">capture</button></div>
-          <div id="console-output" class="console-output" role="log" aria-live="polite"><div class="console-welcome">Type <code>help</code> to see available investigations. This is a guided console, not a system shell.</div></div>
-          <form id="console-form" class="console-form"><label for="console-input" aria-label="Investigation command">›</label><input id="console-input" autocomplete="off" spellcheck="false" placeholder="help, connections, process 1234, capture 10, ask …"><button class="cap-button" type="submit">Run</button></form>
-          <p class="console-note">No arbitrary shell commands. Packet capture is temporary and asks before starting. Stopping a process sends SIGTERM after confirmation. The local model receives only the question and selected local facts.</p>
-        </section>
+        <details id="console-drawer" class="console-drawer">
+          <summary class="console-drawer-summary"><span class="console-drawer-title"><b>›</b> Network console <small>Guided commands, TShark capture, or ask local AI</small></span><span class="console-local">● LOCAL</span></summary>
+          <section class="console-panel" aria-labelledby="console-heading">
+            <div class="console-head"><div><span class="eyebrow">Local investigation</span><h3 id="console-heading">Network console</h3><p>Run guided inspection commands, capture headers, or ask the local model.</p></div><span class="console-local">● LOCAL</span></div>
+            <div class="console-shortcuts"><button type="button" data-command="help">help</button><button type="button" data-command="connections">connections</button><button type="button" data-command="models">models</button><button type="button" data-command="capture">capture</button></div>
+            <div id="console-output" class="console-output" role="log" aria-live="polite"><div class="console-welcome">Type <code>help</code> to see available investigations. This is a guided console, not a system shell.</div></div>
+            <form id="console-form" class="console-form"><label for="console-input" aria-label="Investigation command">›</label><input id="console-input" autocomplete="off" spellcheck="false" placeholder="help, connections, process 1234, capture 10, ask …"><button class="cap-button" type="submit">Run</button></form>
+            <p class="console-note">No arbitrary shell commands. Packet capture is temporary and asks before starting. Stopping a process sends SIGTERM after confirmation. The local model receives only the question and selected local facts.</p>
+          </section>
+        </details>
       </section>
       <section id="security" class="view" aria-labelledby="security-heading">
         <div class="section-bar"><div><h2 id="security-heading">Security overview</h2><p>Local evidence to help you decide what to inspect.</p></div><span class="security-mode"><i></i> MONITORING ONLY</span></div>
@@ -78,16 +87,7 @@
       <section id="processes" class="view" aria-labelledby="processes-heading"><div class="section-bar"><div><h2 id="processes-heading">Process traffic</h2><p>System counters for each process, sampled live by macOS.</p></div></div><div class="process-tools"><label class="process-all-toggle"><input id="process-show-all" type="checkbox"> Include processes with no network counters</label><label class="filter-label" for="process-search">Find <input id="process-search" type="search" placeholder="process, PID or user"></label><span id="process-list-count" aria-live="polite"></span></div><div class="process-table-wrap"><table class="process-table"><thead><tr><th>Process</th><th>User</th><th>Received</th><th>Sent</th><th>Packets in</th><th>Packets out</th><th>Current rate</th></tr></thead><tbody id="process-list"></tbody></table></div><nav class="process-pagination" aria-label="Process list pages"><button id="process-prev" type="button" aria-label="Previous page">← Previous</button><span id="process-page" aria-live="polite">Page 1 of 1</span><button id="process-next" type="button" aria-label="Next page">Next →</button></nav><p class="metrics-note">Shows 25 processes per page, with processes sending or receiving data now first. Byte and packet totals are process-level counts since launch, not per-socket measurements. The live rate is calculated from consecutive system snapshots.</p></section>
       <section id="egress" class="view" aria-labelledby="egress-heading"><div class="section-bar"><div><h2 id="egress-heading">Egress</h2><p>A local proxy that decides what may leave this Mac, and keeps a journal of it.</p></div></div><form class="egress-form" id="egress-form"><input name="host" type="text" placeholder="example.com" aria-label="Domain" required><button class="text-button" type="submit" value="allow">Allow</button><button class="text-button" type="submit" value="deny">Block</button></form><div id="egress-body"></div><p class="metrics-note" id="egress-note"></p></section>
       <section id="persistence" class="view" aria-labelledby="persistence-heading"><div class="section-bar"><div><h2 id="persistence-heading">Persistence</h2><p>What macOS starts on its own, and which of those talk to the network.</p></div><button class="text-button" id="persistence-refresh" type="button">Refresh</button></div><div class="pers-tools"><input id="persistence-search" type="search" placeholder="Filter by name or program" aria-label="Filter persistence entries"></div><div id="persistence-body"></div><p class="metrics-note" id="persistence-note">Apple system entries are listed only when they match a networked process.</p></section>
-      <section id="events" class="view" aria-labelledby="events-heading"><div class="section-bar"><div><h2 id="events-heading">Recent events</h2><p>Connection changes observed while this page is open.</p></div><button class="text-button" id="clear-events" type="button">Clear history</button></div><div id="event-list" class="event-list"></div></section>
-      <section id="flight-map" class="view" aria-labelledby="flight-map-heading">
-        <div class="flight-intro"><span class="eyebrow">Live path · selected from this Mac</span><h2 id="flight-map-heading">Follow a connection</h2><p>Choose an open socket. Read its process, endpoints and route evidence from left to right.</p></div>
-        <div class="flight-live-controls"><label class="filter-label" for="flight-connection">Active connection <select id="flight-connection"><option value="">Waiting for live sockets…</option></select></label><span id="flight-counts" class="flight-live-count">Waiting for a live socket</span></div>
-        <div id="flight-graphic" class="flight-graphic" role="group" aria-label="Live connection route"></div>
-        <div class="flight-legend"><span><i class="legend-observed"></i>Observed on this Mac</span><span><i class="legend-route"></i>Route lookup</span><span><i class="legend-hidden"></i>Beyond local visibility</span></div>
-        <article id="flight-detail" class="flight-detail" aria-live="polite"><div class="inspector-empty">Choose a live connection to inspect its path.</div></article>
-        <p id="flight-route-note" class="flight-note">The dotted line is an explanatory route, not a packet trace.</p>
-        <div class="flight-actions"><a class="lesson-action" href="#capture">Inspect packet headers with TShark <span aria-hidden="true">↗</span></a><a class="lesson-action" href="#map">Open network map <span aria-hidden="true">↗</span></a></div>
-      </section>
+      <section id="how-it-works" class="view" aria-labelledby="how-it-works-heading"></section>
       <section id="star-atlas" class="view" aria-labelledby="star-atlas-heading">
         <div class="flight-intro"><span class="eyebrow">Destinations · offline GeoIP</span><h2 id="star-atlas-heading">Star Atlas</h2><p>Where open connections go, on an equal-area map. Arcs leave home in the color of the owning process. Click a star to inspect it on the Map.</p></div>
         <div class="atlas-card"><svg id="atlas-svg" class="atlas-svg" viewBox="0 0 900 440" role="group" aria-label="Destinations on an equal-area world graticule"></svg><p id="atlas-note" class="atlas-note" aria-live="polite">Loading destinations…</p></div>
