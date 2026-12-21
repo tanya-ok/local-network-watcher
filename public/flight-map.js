@@ -20,13 +20,22 @@ const stages = [
 ];
 const safe = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const flowKey = (row) => [row.pid, row.protocol, row.local, row.remote].join('|');
+function endpointHost(endpoint) {
+  const text = String(endpoint || '').trim();
+  if (!text) return '';
+  if (text.startsWith('[')) {
+    const end = text.indexOf(']');
+    return end > 1 ? text.slice(1, end) : text.slice(1);
+  }
+  const colon = text.lastIndexOf(':');
+  return colon > 0 ? text.slice(0, colon) : text;
+}
 
 function showFlow(row) {
   if (!row) {
     renderedFlightSignature = '';
     flightSelector.innerHTML = '<option value="">No live connections</option>';
     flightGraphic.innerHTML = '<div class="flight-empty">No open remote sockets are visible right now. The map will update automatically.</div>';
-    flightStages.innerHTML = '';
     flightDetail.innerHTML = '<div class="inspector-empty">When a connection appears, its observed path will be shown here.</div>';
     flightCounts.textContent = 'Waiting for a live socket';
     flightRouteNote.textContent = 'The map updates from the current macOS connection snapshot.';
@@ -35,8 +44,8 @@ function showFlow(row) {
   const transport = row.protocol || 'Network';
   const processStats = currentProcessStats.get(Number(row.pid));
   const packetSet = typeof capPackets !== 'undefined' ? capPackets : [];
-  const srcIp = String(row.local || '').replace(/^\[/, '').split(']')[0].split(':')[0];
-  const dstIp = String(row.remote || '').replace(/^\[/, '').split(']')[0].split(':')[0];
+  const srcIp = endpointHost(row.local);
+  const dstIp = endpointHost(row.remote);
   const packets = packetSet.filter((p) => [p.src, p.dst].some((ip) => ip && [srcIp, dstIp].includes(ip)));
   const tls = packets.find((p) => p.tlsSNI || /TLS/i.test(p.protocol || ''));
   const dns = packets.find((p) => p.dnsQry);
@@ -72,7 +81,7 @@ async function inspectRoute(row) {
   routeForKey = key;
   routeDetails = null;
   try {
-    const target = encodeURIComponent(String(row.remote || '').replace(/^\[/, '').split(']')[0].replace(/:\d+$/, ''));
+    const target = encodeURIComponent(endpointHost(row.remote));
     const response = await fetch(`/api/route?ip=${target}`, { cache:'no-store' });
     if (response.ok) routeDetails = await response.json();
   } catch { /* route lookup is an optional, local OS observation */ }

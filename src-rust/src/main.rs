@@ -1066,6 +1066,16 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../public/flight-map.js"),
     ),
     (
+        "network-lab.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../public/network-lab.js"),
+    ),
+    (
+        "network-lab.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../../public/network-lab.css"),
+    ),
+    (
         "security.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../public/security.js"),
